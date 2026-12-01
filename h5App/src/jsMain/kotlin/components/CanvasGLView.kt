@@ -1,5 +1,6 @@
 package components
 
+import com.edwin.glfwmobile.canvas.CanvasCamera
 import com.edwin.glfwmobile.canvas.CanvasKitRenderer
 import com.edwin.glfwmobile.canvas.parseWebColor
 import com.tencent.kuikly.core.render.web.export.IKuiklyRenderViewExport
@@ -14,7 +15,8 @@ import org.w3c.dom.HTMLCanvasElement
  * H5 端 CanvasGLView：`<canvas>` + CanvasKit（Skia 的 WASM 构建）。
  *
  * 与 Kuikly 侧 `com.edwin.glfwmobile.canvas.CanvasGLView` 通过 viewName 关联，
- * 组件名必须保持完全一致。绘制逻辑已统一到 scene ops，本类只做属性转发与尺寸同步。
+ * 组件名必须保持完全一致。绘制逻辑已统一到 scene ops，本类只做属性转发、尺寸同步，
+ * 以及把 DOM 触摸事件归一成触点列表喂给 [CanvasCamera]（与原生 canvas_core 同一套算法）。
  */
 class CanvasGLView : IKuiklyRenderViewExport {
 
@@ -25,6 +27,11 @@ class CanvasGLView : IKuiklyRenderViewExport {
     private var firstFrameDrawn = false
     private var readyNotified = false
 
+    /** 相机 + 手势（含惯性、双击复位），与原生端 C++ 实现逐行对齐 */
+    private val camera = CanvasCamera()
+    private var animating = false
+    private var lastFrameMs = 0.0
+
     private val renderer = CanvasKitRenderer(
         canvas = canvas,
         onReady = {
@@ -34,8 +41,31 @@ class CanvasGLView : IKuiklyRenderViewExport {
         onUnavailable = { /* 降级细节已在 renderer 内打日志，页面仍为纯色 */ }
     )
 
+    private val requestFrame: dynamic = js("function (fn) { window.requestAnimationFrame(fn); }")
+
+    private val disableBrowserGestures: dynamic = js("function (el) { el.style.touchAction = 'none'; }")
+
+    private val logCameraJs: dynamic =
+        js("function (label, s, x, y) { console.log('[CanvasGLView] camera(' + label + ') scale=' + s.toFixed(3) + ' x=' + x.toFixed(2) + ' y=' + y.toFixed(2)); }")
+
     init {
         renderer.setScene(clearScene(clearColor))
+        // 禁掉浏览器自身的滚动/缩放，触摸全部交给画布
+        disableBrowserGestures(canvas)
+        canvas.addEventListener("touchstart", { event ->
+            handleTouch(event.unsafeCast<dynamic>(), CanvasCamera.PHASE_BEGIN)
+        })
+        canvas.addEventListener("touchmove", { event ->
+            val raw = event.unsafeCast<dynamic>()
+            raw.preventDefault()
+            handleTouch(raw, CanvasCamera.PHASE_MOVE)
+        })
+        canvas.addEventListener("touchend", { event ->
+            handleTouch(event.unsafeCast<dynamic>(), CanvasCamera.PHASE_END)
+        })
+        canvas.addEventListener("touchcancel", { event ->
+            handleTouch(event.unsafeCast<dynamic>(), CanvasCamera.PHASE_CANCEL)
+        })
     }
 
     override val ele: HTMLCanvasElement
@@ -90,6 +120,70 @@ class CanvasGLView : IKuiklyRenderViewExport {
             else -> super.resetProp(propKey)
         }
     }
+
+    // ---------------- 手势 ----------------
+
+    private fun handleTouch(event: dynamic, phase: Int) {
+        val touches = event.touches
+        val count = (touches.length as Number).toInt()
+        val ids = IntArray(count)
+        val xs = FloatArray(count)
+        val ys = FloatArray(count)
+        // 画布本地逻辑像素（CSS px）
+        val rect = canvas.getBoundingClientRect()
+        for (i in 0 until count) {
+            val touch = touches[i]
+            ids[i] = (touch.identifier as Number).toInt()
+            xs[i] = (touch.clientX as Number).toFloat() - rect.left.toFloat()
+            ys[i] = (touch.clientY as Number).toFloat() - rect.top.toFloat()
+        }
+        camera.onTouch(phase, nowMs(), ids, xs, ys)
+        renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+        if (phase == CanvasCamera.PHASE_END && count == 0) {
+            // release：手指全部抬起时的相机快照（惯性开始前）
+            logCamera("release")
+        }
+        if (camera.isAnimating) {
+            startAnimation()
+        }
+    }
+
+    private fun startAnimation() {
+        if (animating) {
+            return
+        }
+        animating = true
+        lastFrameMs = 0.0
+        requestFrame({ tick() })
+    }
+
+    /** 惯性滑动：requestAnimationFrame 逐帧推进相机，直到核心说停 */
+    private fun tick() {
+        if (!animating) {
+            return
+        }
+        val now = nowMs()
+        val dt = if (lastFrameMs == 0.0) {
+            1.0 / 60.0
+        } else {
+            ((now - lastFrameMs) / 1000.0).coerceIn(0.0, 0.05)
+        }
+        lastFrameMs = now
+        val more = camera.advance(dt.toFloat())
+        renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+        if (more) {
+            requestFrame({ tick() })
+        } else {
+            animating = false
+            logCamera("fling-end")
+        }
+    }
+
+    private fun logCamera(label: String) {
+        logCameraJs(label, camera.scale, camera.offsetX, camera.offsetY)
+    }
+
+    private fun nowMs(): Double = js("performance.now()") as Double
 
     private fun notifyReady() {
         if (!firstFrameDrawn || readyNotified) {

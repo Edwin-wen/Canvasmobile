@@ -1,0 +1,13 @@
+{
+  "name": "gesture-verify",
+  "private": true,
+  "version": "1.0.0",
+  "description": "画布手势验证（H5 CDP 注入 + 截图断言）",
+  "scripts": {
+    "capture:h5": "node capture_h5.cjs",
+    "verify:h5": "python3 verify.py h5 --dir out/h5"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.0.0"
+  }
+}

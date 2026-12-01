@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "camera.h"
 #include "scene.h"
 
 namespace skc {
@@ -24,7 +25,8 @@ public:
                         int32_t width,
                         int32_t height,
                         const Scene &scene,
-                        float dpr) = 0;
+                        float dpr,
+                        const Camera &camera) = 0;
 
     /** 正常释放：需要调用线程已绑定 GL 上下文，Skia 会顺带 glDelete 自己的对象 */
     virtual void detach() = 0;

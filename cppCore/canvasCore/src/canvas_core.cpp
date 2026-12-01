@@ -7,6 +7,7 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "gpu_surface.h"
 #include "painter.h"
@@ -30,6 +31,8 @@ struct skc_canvas {
     skc_backend requested = SKC_BACKEND_AUTO;
     skc_backend active = SKC_BACKEND_RASTER;
     std::unique_ptr<skc::GpuSurface> gpu;
+    // 手势 + 相机：与 scene 一样只由 UI 线程串行访问
+    skc::GestureCamera gesture;
 };
 
 namespace {
@@ -202,7 +205,8 @@ bool skc_render_gl(skc_canvas *canvas, uint32_t fbo_id, int32_t width, int32_t h
     if (canvas == nullptr || canvas->active != SKC_BACKEND_GPU || canvas->gpu == nullptr) {
         return false;
     }
-    if (!canvas->gpu->render(fbo_id, width, height, canvas->scene, canvas->dpr)) {
+    if (!canvas->gpu->render(fbo_id, width, height, canvas->scene, canvas->dpr,
+                             canvas->gesture.camera())) {
         SetError(canvas, "gpu render failed");
         return false;
     }
@@ -253,9 +257,59 @@ bool skc_render_raster(skc_canvas *canvas,
         return false;
     }
 
-    skc::Paint(surface->getCanvas(), canvas->scene, canvas->dpr);
+    skc::Paint(surface->getCanvas(), canvas->scene, canvas->dpr, canvas->gesture.camera());
     canvas->error.clear();
     return true;
+}
+
+bool skc_touch(skc_canvas *canvas, skc_touch_phase phase, int64_t timestamp_ms,
+               const int32_t *ids, const float *xs, const float *ys, int32_t count) {
+    if (canvas == nullptr) {
+        return false;
+    }
+    std::vector<skc::TouchPoint> points;
+    if (ids != nullptr && xs != nullptr && ys != nullptr && count > 0) {
+        points.resize(static_cast<size_t>(count));
+        for (int32_t i = 0; i < count; ++i) {
+            points[static_cast<size_t>(i)] = skc::TouchPoint{ids[i], xs[i], ys[i]};
+        }
+    } else if (count > 0) {
+        // 参数非法：按「全部抬起」处理，避免相机卡在奇怪状态
+        count = 0;
+    }
+    return canvas->gesture.OnTouch(static_cast<skc::TouchPhase>(phase), timestamp_ms,
+                                   points.data(), count);
+}
+
+bool skc_advance(skc_canvas *canvas, float dt_seconds) {
+    if (canvas == nullptr) {
+        return false;
+    }
+    return canvas->gesture.Advance(dt_seconds);
+}
+
+bool skc_is_animating(const skc_canvas *canvas) {
+    return canvas != nullptr && canvas->gesture.IsAnimating();
+}
+
+void skc_reset_camera(skc_canvas *canvas) {
+    if (canvas != nullptr) {
+        canvas->gesture.Reset();
+    }
+}
+
+void skc_get_camera(const skc_canvas *canvas, float *scale, float *offset_x, float *offset_y) {
+    const skc::Camera camera =
+        canvas == nullptr ? skc::Camera{} : canvas->gesture.camera();
+    if (scale != nullptr) {
+        *scale = camera.scale;
+    }
+    if (offset_x != nullptr) {
+        *offset_x = camera.offsetX;
+    }
+    if (offset_y != nullptr) {
+        *offset_y = camera.offsetY;
+    }
 }
 
 const char *skc_last_error(const skc_canvas *canvas) {

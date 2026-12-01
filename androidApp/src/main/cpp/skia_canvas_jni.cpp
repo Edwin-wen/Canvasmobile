@@ -178,4 +178,82 @@ Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeLastError(JNIEnv *env, j
     return env->NewStringUTF(skc_last_error(FromHandle(handle)));
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeTouch(JNIEnv *env, jobject thiz,
+                                                              jlong handle, jint phase,
+                                                              jlong timestamp_ms,
+                                                              jintArray ids, jfloatArray xs,
+                                                              jfloatArray ys) {
+    (void)thiz;
+    skc_canvas *canvas = FromHandle(handle);
+    if (canvas == nullptr || ids == nullptr || xs == nullptr || ys == nullptr) {
+        return JNI_FALSE;
+    }
+    const jsize count = env->GetArrayLength(ids);
+    bool changed = false;
+    if (count <= 0) {
+        changed = skc_touch(canvas, static_cast<skc_touch_phase>(phase), timestamp_ms, nullptr,
+                            nullptr, nullptr, 0);
+    } else {
+        jint *ids_elements = env->GetIntArrayElements(ids, nullptr);
+        jfloat *xs_elements = env->GetFloatArrayElements(xs, nullptr);
+        jfloat *ys_elements = env->GetFloatArrayElements(ys, nullptr);
+        changed = skc_touch(canvas, static_cast<skc_touch_phase>(phase), timestamp_ms, ids_elements,
+                            xs_elements, ys_elements, static_cast<int32_t>(count));
+        env->ReleaseIntArrayElements(ids, ids_elements, JNI_ABORT);
+        env->ReleaseFloatArrayElements(xs, xs_elements, JNI_ABORT);
+        env->ReleaseFloatArrayElements(ys, ys_elements, JNI_ABORT);
+    }
+    if (phase == SKC_TOUCH_END && count <= 0) {
+        // 手指全部抬起后打一条相机快照：自动化脚本用 logcat 断言手势结果
+        float scale = 1.0f;
+        float offset_x = 0.0f;
+        float offset_y = 0.0f;
+        skc_get_camera(canvas, &scale, &offset_x, &offset_y);
+        __android_log_print(ANDROID_LOG_INFO, kTag, "camera scale=%.3f x=%.2f y=%.2f", scale,
+                            offset_x, offset_y);
+    }
+    return changed ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeAdvance(JNIEnv *env, jobject thiz,
+                                                                jlong handle, jfloat dt_seconds) {
+    (void)env;
+    (void)thiz;
+    return skc_advance(FromHandle(handle), dt_seconds) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeIsAnimating(JNIEnv *env, jobject thiz,
+                                                                   jlong handle) {
+    (void)env;
+    (void)thiz;
+    return skc_is_animating(FromHandle(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeResetCamera(JNIEnv *env, jobject thiz,
+                                                                    jlong handle) {
+    (void)env;
+    (void)thiz;
+    skc_reset_camera(FromHandle(handle));
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeGetCamera(JNIEnv *env, jobject thiz,
+                                                                  jlong handle) {
+    (void)thiz;
+    float scale = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    skc_get_camera(FromHandle(handle), &scale, &offset_x, &offset_y);
+    jfloatArray result = env->NewFloatArray(3);
+    if (result != nullptr) {
+        const jfloat values[3] = {scale, offset_x, offset_y};
+        env->SetFloatArrayRegion(result, 0, 3, values);
+    }
+    return result;
+}
+
 } // extern "C"

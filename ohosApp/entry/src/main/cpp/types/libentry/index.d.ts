@@ -27,3 +27,30 @@ export const setCanvasPixelRatio: (xComponentId: string, ratio: number) => void;
  * @param mode 0=raster 1=gpu 2=auto
  */
 export const setCanvasBackend: (xComponentId: string, mode: number) => void;
+
+/**
+ * 喂入一次触摸事件（单指平移 / 多指缩放 / 双击复位 / 惯性都在 native 内完成）
+ * @param xComponentId XComponent 组件的 id
+ * @param phase 0=begin 1=move 2=end 3=cancel
+ * @param timestampMs 单调时钟毫秒
+ * @param ids 本次事件后仍按下的触点 id
+ * @param xs 触点 x（相对组件，单位 vp）
+ * @param ys 触点 y（相对组件，单位 vp）
+ */
+export const setCanvasTouch: (
+  xComponentId: string,
+  phase: number,
+  timestampMs: number,
+  ids: number[],
+  xs: number[],
+  ys: number[]
+) => void;
+
+/**
+ * 推进惯性动画
+ * @returns false 表示动画结束
+ */
+export const advanceCanvas: (xComponentId: string, dtSeconds: number) => boolean;
+
+/** 是否正在惯性滑动 */
+export const isCanvasAnimating: (xComponentId: string) => boolean;

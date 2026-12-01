@@ -51,7 +51,8 @@ public:
                 int32_t width,
                 int32_t height,
                 const Scene &scene,
-                float dpr) override {
+                float dpr,
+                const Camera &camera) override {
         if (context_ == nullptr || width <= 0 || height <= 0) {
             return false;
         }
@@ -76,7 +77,7 @@ public:
             height_ = height;
         }
 
-        Paint(surface_->getCanvas(), scene, dpr);
+        Paint(surface_->getCanvas(), scene, dpr, camera);
         // 静态画面：一帧一次提交，不做常驻刷新
         context_->flushAndSubmit(surface_.get());
         return true;

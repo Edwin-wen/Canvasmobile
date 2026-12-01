@@ -41,6 +41,21 @@ class MiniCanvasGLViewElement(
     }
 
     /**
+     * 查询 canvas 在视口内的位置（用于把触摸的 clientX/clientY 换算成画布本地坐标）。
+     * 查询失败时回调 (0, 0)，即按画布铺满页面处理。
+     */
+    fun queryCanvasRect(onResult: (left: Double, top: Double) -> Unit) {
+        createSelectorQuery().select("#$innerId").boundingClientRect().exec { result ->
+            val rect = if (result == null || result[0] == null) null else result[0]
+            if (rect == null) {
+                onResult(0.0, 0.0)
+            } else {
+                onResult((rect.left as Number).toDouble(), (rect.top as Number).toDouble())
+            }
+        }
+    }
+
+    /**
      * Get the SelectorQuery context of the current node;
      * if the node is inside a custom-wrapper, the component instance context must be used
      */

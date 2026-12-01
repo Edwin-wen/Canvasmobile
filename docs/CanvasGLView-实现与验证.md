@@ -24,6 +24,9 @@
 - 后端开关：`CanvasGLView { attr { backend(CanvasBackend.RASTER / GPU / AUTO) } }`，
   默认 AUTO（优先 GPU，失败回退 raster），细节见 9.5
 
+> **注意**：画布页内容已从「整屏纯红」改为「白底 + 居中 300×300 红色正方形」，
+> 并接入单指平移 / 多指缩放 / 双击复位 / 惯性滑动，见 **第十节**。
+
 - 契约：`cppCore/canvasCore/include/canvas_core.h`（C ABI）+ `shared/.../canvas/CanvasScene.kt`（scene DSL）
 - 已支持 op：`clear` / `rect` / `line`；坐标统一为逻辑像素，物理像素由 dpr 换算
 - Web 侧 scene 解析在 `canvasWeb/src/jsMain/.../WebScene.kt`，与 `canvasCore/src/scene.cpp` 逐条对齐
@@ -704,3 +707,146 @@ GPU 实现细节：
 `publishLocalJSBundle` 里原本在配置阶段就拷贝 `nativevue2.zip`，会拿到上一轮产物
 （表现为「改了 commonMain 但页面行为不变」）。现已改为 `doFirst` 执行拷贝，
 依赖任务先跑完再取产物。
+
+---
+
+## 十、手势与相机（单指平移 / 多指缩放 / 双击复位 / 惯性）
+
+方案：[docs/plan/手势接入与相机变换方案.md](plan/手势接入与相机变换方案.md)（第 11 节确认项已落地：
+白底 + 红色 300×300 正方形、居中、缩放 0.25~8、允许拖出屏幕、双击复位 + 惯性滑动）。
+
+### 10.1 分工
+
+| 层 | 职责 |
+| --- | --- |
+| `cppCore/canvasCore/src/camera.{h,cpp}` | 手势算法唯一实现（Android / iOS / 鸿蒙共用，不依赖 Skia，可单测） |
+| `canvasWeb/.../CanvasCamera.kt` | 同一套算法的 Kotlin/JS 实现（H5 / 小程序共用，逐行对齐） |
+| 各端宿主 | 把原生触摸归一成「触点列表」喂进去；释放后驱动帧循环推进惯性 |
+| `painter` | 绘制前应用相机：`scale(dpr) → translate(offset) → scale(scale)` |
+
+`scene` 全程不变（手势是视图状态），Kuikly 侧没有新增属性，也没有跨语言事件往返。
+
+### 10.2 C ABI 新增（`canvas_core.h`）
+
+```c
+typedef enum skc_touch_phase {
+    SKC_TOUCH_BEGIN = 0, SKC_TOUCH_MOVE = 1, SKC_TOUCH_END = 2, SKC_TOUCH_CANCEL = 3,
+} skc_touch_phase;
+
+bool skc_touch(skc_canvas *canvas, skc_touch_phase phase, int64_t timestamp_ms,
+               const int32_t *ids, const float *xs, const float *ys, int32_t count);
+bool skc_advance(skc_canvas *canvas, float dt_seconds);   // false = 惯性结束
+bool skc_is_animating(const skc_canvas *canvas);
+void skc_reset_camera(skc_canvas *canvas);
+void skc_get_camera(const skc_canvas *canvas, float *scale, float *offset_x, float *offset_y);
+```
+
+算法（两端逐行一致，`camera_test.cpp` 覆盖 V1–V6）：
+
+- 手指数/身份变化 → 重新取基准，本帧不位移（第 2 根手指按下不跳变）；
+- 平移 = 质心位移；缩放 = 平均指距比，焦点为新质心；`scale` 夹紧 `[0.25, 8]`；
+- 全部抬起时：短时间内小位移 = 单击；两次单击（350ms、30 逻辑像素内）→ 相机复位；
+- 否则按最近 100ms 质心速度启动惯性（指数摩擦 `4.0/s`，速度 < 20 停止，上限 8000）；
+- 停住超过 100ms 再抬手不触发惯性；新手势按下立即打断惯性。
+
+### 10.3 各端接线
+
+| 端 | 触摸来源 | 坐标 | 惯性驱动 | 相机日志 |
+| --- | --- | --- | --- | --- |
+| Android | 容器 `onInterceptTouchEvent` + `MotionEvent` | `getX()/density` | GPU：`RENDERMODE_CONTINUOUSLY`；raster：`Choreographer` | logcat `CanvasGLView: camera(...)` |
+| iOS | `touchesBegan/Moved/Ended/Cancelled` | `locationInView:self`（pt） | `CADisplayLink` | NSLog `[CanvasGLView] camera(...)` |
+| 鸿蒙 | `OH_NativeXComponent_Callback.DispatchTouchEvent` → `GetTouchEvent` | `touchPoints[].x/y`（px）÷ pixelRatio | `OH_NativeVSync` 回调（原生） | hilog `CanvasGLView: camera(...)` |
+| H5 | canvas `touch*` 监听 | `clientX - rect.left`（CSS px） | `requestAnimationFrame` | console `[CanvasGLView] camera(...)` |
+| 小程序 | `MiniElement` 的 `touch*` 监听 | `clientX - boundingClientRect.left` | `setTimeout(16ms)` | console 同上 |
+
+顺带修掉一个 Android 老问题：`ensureChild()` 之前会用默认 `clearColor` 覆盖 `scene`，
+现在按「业务最后一次设置的是 scene 还是 clearColor」恢复，默认 `clearColor` 不再覆盖 scene。
+
+### 10.4 验证结果（2026-12-01）
+
+自动化脚本：`tools/gesture-verify/`（H5 与 Android 全自动，见该目录 README）。
+
+**C++ 单测**
+
+```bash
+clang++ -std=c++17 -IcppCore/canvasCore/src \
+    cppCore/canvasCore/tests/camera_test.cpp cppCore/canvasCore/src/camera.cpp \
+    -o /tmp/camera_test && /tmp/camera_test
+# camera_test: all passed（V1–V6 + 双击复位 / 惯性 / 打断惯性 / 夹紧）
+```
+
+**H5（Chrome 158 headless + CDP，430×932 @2x）**
+
+```bash
+./gradlew :shared:packLocalJSBundleRelease :h5App:publishLocalJSBundle
+cd tools/gesture-verify && npm install && ./run_h5.sh
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 单指拖 (+120, +180) | 相机 `release (120.00, 180.00)`；bbox 左上角位移 `240×360` px（= 120/180 CSS px ×2） |
+| 双指张开 200→400 | `scale=2.000`、`offset=(-215, -466)`（= -捏合中心）；边长 600→1200 px、中心不动 |
+| 双击复位 | bbox 与初始帧完全一致；相机回到 `(1, 0, 0)` |
+| 惯性 | `release (60, 60)` → `fling-end (181.23, 181.23)`，截图继续位移 |
+
+结果：`all checks passed`（截图与日志在 `tools/gesture-verify/out/h5/`）。
+
+**Android（emulator-5554，1080×2424 @420dpi，dpr 2.625）**
+
+```bash
+./gradlew :androidApp:installDebug
+cd tools/gesture-verify && ./run_android.sh
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 单指平移到 (120dp, 180dp) | 相机 `release (120.0, 179.79)`；bbox 位移 `315×472` px（= 120/180dp × 2.625） |
+| 双指捏合 200dp→400dp | `scale=2.004`（sendevent 整数量化误差）；边长 787→1577 px、中心不动 |
+| 双击复位 | bbox 与初始帧一致；相机回到 `(1, 0, 0)` |
+| 惯性 | `release (-173.93, -402.51)` → `fling-end (-48.64, -212.96)` |
+
+结果：`all checks passed`（截图与日志在 `tools/gesture-verify/out/android/`）。
+多指通过 `sendevent` 的 MT-B（`ABS_MT_SLOT`/`ABS_MT_TRACKING_ID`/`ABS_MT_POSITION_X/Y`）注入。
+
+**iOS**
+
+- `xcodebuild -sdk iphoneos ... build` 通过（`CanvasGLView.m` + `canvas_core` 的 camera.cpp 均参与编译链接）。
+- 模拟器构建仍被既有问题阻塞：本地 `vcpkg/installed/ios/arm64-ios/lib/libskia.a` 只有 device slice
+  （`ld: building for 'iOS-simulator', but linking in object file ... built for 'iOS'`），与本次改动无关。
+- 触摸/惯性验证需真机或补 simulator 的 Skia 产物；模拟器上可用「鼠标拖拽 / Option+拖拽」手动验证。
+
+**鸿蒙（真机 <device>，1260×2720，dpr 2.76）**
+
+- `hvigorw ... assembleHap` 通过（原生 `DispatchTouchEvent` + `OH_NativeVSync` 编译链接）。
+- 触摸注入：`hdc shell uitest uiInput swipe/click`，日志：`hdc shell hilog -x | grep CanvasGLView`。
+
+| 用例 | 结果 |
+| --- | --- |
+| 单指 swipe (500,1200)→(700,1450) | 相机 `release (71.67, 89.77)`（= 200/250 px ÷ 2.76）；截图 bbox 从 `(217,947)` 移到 `(415,1195)` |
+| 双击复位 | 两次 `uitest click` 后相机回到 `(1, 0, 0)`，截图 bbox 与初始帧完全一致 |
+| 惯性 | `release (71.67, 89.77)` → `fling-end (87.27, 110.05)`（`OH_NativeVSync` 驱动） |
+| 惯性中间帧 | 设备端连续截图 bbox：`(217,947) → (287,1031) → (389,1152) → (481,1264) → (517,1307) → (521,1311)`，确认不是首尾跳变 |
+| 双指捏合 | ⚠️ 手动：鸿蒙没有多指注入工具（`uitest uiInput` 不支持 pinch，`uinput -P` 的 touchpad 手势到不了应用） |
+
+> 踩坑记录：
+> 1. `XComponent(SURFACE)` 上 ArkTS 的 `.onTouch` 不触发，必须用
+>    `OH_NativeXComponent_Callback.DispatchTouchEvent` + `OH_NativeXComponent_GetTouchEvent`；
+> 2. 鸿蒙只在 DOWN 点上把 `isPressed` 置 `true`（MOVE 点为 `type=MOVE / isPressed=false`），
+>    过滤条件是 `point.type != OH_NATIVEXCOMPONENT_UP` 而不是 `isPressed`；
+> 3. `OH_NativeVSync` 回调在独立线程，EGLContext 被 UI 线程持有 → `eglMakeCurrent` 报
+>    `EGL_BAD_ACCESS(12290)`，惯性会“只有首帧和尾帧”。修复：`DrawFrame()` 加 mutex 串行化 +
+>    每帧结束 `eglMakeCurrent(..., EGL_NO_CONTEXT)` 释放上下文（见 `canvas_gl_render.cpp`）。
+
+**小程序**
+
+- `./gradlew :miniApp:jsMiniAppDevelopmentWebpack` 通过（包体 3938K → 1414K）。
+- 触摸/惯性需微信开发者工具验证（canvas 区域拖拽 / 模拟器多指，Console 过滤 `[CanvasGLView] camera`）。
+
+### 10.5 已知限制
+
+| # | 限制 | 说明 |
+| --- | --- | --- |
+| 1 | 惯性只作用于平移 | 捏合缩放不做惯性（与主流地图/画布交互一致） |
+| 2 | 平移无边界 | 允许正方形拖出屏幕（第 11 节确认） |
+| 3 | 双击复位无动画 | 直接回到 identity，后续可加过渡 |
+| 4 | Web 端惯性用 16ms 定时器（小程序） | 无稳定 rAF，帧率略低于原生 |

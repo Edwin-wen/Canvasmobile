@@ -21,6 +21,10 @@ public class CanvasKitRenderer(
     private var paint: dynamic = null
 
     private var ops: List<WebSceneOp> = emptyList()
+    // 相机（视图变换）：screen = scene * cameraScale + cameraOffset，逻辑像素
+    private var cameraScale: Float = 1f
+    private var cameraOffsetX: Float = 0f
+    private var cameraOffsetY: Float = 0f
     private var fallbackColor: Long = DEFAULT_CLEAR_COLOR
     private var backend: String = "auto"
     private var width: Int = 0
@@ -46,6 +50,22 @@ public class CanvasKitRenderer(
         fallbackColor = color
         render()
     }
+
+    /**
+     * 更新相机并重绘。相机只影响绘制矩阵，不重建 scene。
+     */
+    fun setCamera(scale: Float, offsetX: Float, offsetY: Float) {
+        if (scale == cameraScale && offsetX == cameraOffsetX && offsetY == cameraOffsetY) {
+            return
+        }
+        cameraScale = scale
+        cameraOffsetX = offsetX
+        cameraOffsetY = offsetY
+        render()
+    }
+
+    /** 当前相机，便于业务/调试读取 */
+    fun cameraScale(): Float = cameraScale
 
     /** 后端：raster 走 CPU surface，gpu/auto 优先 WebGL */
     fun setBackend(backend: String) {
@@ -98,9 +118,12 @@ public class CanvasKitRenderer(
         }
 
         val skCanvas = surface.getCanvas()
-        val scale = dpr()
+        val dprScale = dpr()
         skCanvas.save()
-        skCanvas.scale(scale, scale)
+        skCanvas.scale(dprScale, dprScale)
+        // 相机变换与原生 painter 对齐：translate 后再 scale
+        skCanvas.translate(cameraOffsetX, cameraOffsetY)
+        skCanvas.scale(cameraScale, cameraScale)
         for (op in ops) {
             when (op) {
                 is WebSceneOp.Clear -> skCanvas.clear(color(instance, op.color))

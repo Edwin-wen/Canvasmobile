@@ -19,6 +19,10 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     CAMetalLayer *_metalLayer;
     BOOL _gpuAttached;
     BOOL _useGpu;
+
+    // 惯性滑动用的逐帧驱动（与 Android 的 Choreographer / Web 的 rAF 对齐）
+    CADisplayLink *_displayLink;
+    CFTimeInterval _lastFrameTimestamp;
 }
 
 /* 对应 Kuikly 侧 attr { clearColor("...") }，兼容旧用法 */
@@ -43,6 +47,8 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     self = [super initWithFrame:frame];
     if (self) {
         _core = skc_create();
+        // 多指手势的前提：必须允许一个视图同时接收多个触摸
+        self.multipleTouchEnabled = YES;
         self.backgroundColor = [self p_uiColorFromArgb:kKRCanvasDefaultArgb];
         self.layer.contentsGravity = kCAGravityResize;
         self.layer.magnificationFilter = kCAFilterNearest;
@@ -51,6 +57,7 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
 }
 
 - (void)dealloc {
+    [self p_stopDisplayLink];
     if (_core != NULL) {
         skc_destroy(_core);
         _core = NULL;
@@ -62,6 +69,110 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self p_render];
+}
+
+#pragma mark - 触摸 / 手势
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self p_feedTouches:event phase:SKC_TOUCH_BEGIN];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self p_feedTouches:event phase:SKC_TOUCH_MOVE];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self p_feedTouches:event phase:SKC_TOUCH_END];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self p_feedTouches:event phase:SKC_TOUCH_CANCEL];
+}
+
+/**
+ * 把 UIKit 的触摸归一成「事件后仍按下的触点列表」喂给 canvas_core。
+ * 坐标是视图内的点（pt = 逻辑像素），timestamp_ms 用单调时钟秒 ×1000。
+ */
+- (void)p_feedTouches:(UIEvent *)event phase:(skc_touch_phase)phase {
+    [self p_ensureCore];
+    if (_core == NULL) {
+        return;
+    }
+    enum { kMaxTouches = 16 };
+    int32_t ids[kMaxTouches];
+    float xs[kMaxTouches];
+    float ys[kMaxTouches];
+    int32_t count = 0;
+    for (UITouch *touch in event.allTouches) {
+        if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
+            continue;
+        }
+        if (count >= kMaxTouches) {
+            break;
+        }
+        const CGPoint point = [touch locationInView:self];
+        ids[count] = (int32_t)touch.hash;
+        xs[count] = (float)point.x;
+        ys[count] = (float)point.y;
+        count += 1;
+    }
+
+    const int64_t timestamp_ms = (int64_t)(event.timestamp * 1000.0);
+    const bool changed = skc_touch(_core, phase, timestamp_ms, ids, xs, ys, count);
+
+    if (phase == SKC_TOUCH_END && count == 0) {
+        float scale = 1.0f;
+        float offset_x = 0.0f;
+        float offset_y = 0.0f;
+        skc_get_camera(_core, &scale, &offset_x, &offset_y);
+        NSLog(@"[CanvasGLView] camera scale=%.3f x=%.2f y=%.2f", scale, offset_x, offset_y);
+    }
+
+    [self p_render];
+    if (changed || skc_is_animating(_core)) {
+        [self p_startDisplayLinkIfNeeded];
+    }
+}
+
+#pragma mark - 惯性滑动
+
+- (void)p_startDisplayLinkIfNeeded {
+    if (_displayLink != nil) {
+        return;
+    }
+    _lastFrameTimestamp = 0;
+    _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(p_onFrame:)];
+    [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)p_stopDisplayLink {
+    [_displayLink invalidate];
+    _displayLink = nil;
+    _lastFrameTimestamp = 0;
+}
+
+- (void)p_onFrame:(CADisplayLink *)link {
+    if (_core == NULL) {
+        [self p_stopDisplayLink];
+        return;
+    }
+    const CFTimeInterval now = link.timestamp;
+    float dt = _lastFrameTimestamp == 0 ? (1.0f / 60.0f) : (float)(now - _lastFrameTimestamp);
+    if (dt > 0.05f) {
+        dt = 0.05f;
+    }
+    _lastFrameTimestamp = now;
+
+    const bool more = skc_advance(_core, dt);
+    [self p_render];
+    if (!more) {
+        float scale = 1.0f;
+        float offset_x = 0.0f;
+        float offset_y = 0.0f;
+        skc_get_camera(_core, &scale, &offset_x, &offset_y);
+        NSLog(@"[CanvasGLView] camera(fling-end) scale=%.3f x=%.2f y=%.2f", scale, offset_x, offset_y);
+        [self p_stopDisplayLink];
+    }
 }
 
 #pragma mark - KuiklyRenderViewExportProtocol

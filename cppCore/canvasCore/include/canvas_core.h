@@ -103,6 +103,40 @@ bool skc_attach_metal(skc_canvas *canvas, void *ca_metal_layer);
 /** iOS：用 Metal 后端绘制一帧并 present */
 bool skc_render_metal(skc_canvas *canvas, int32_t width, int32_t height);
 
+/** 触摸事件阶段（与摄像头手势模块 camera.h 的 TouchPhase 一一对应） */
+typedef enum skc_touch_phase {
+    SKC_TOUCH_BEGIN = 0,
+    SKC_TOUCH_MOVE = 1,
+    SKC_TOUCH_END = 2,
+    SKC_TOUCH_CANCEL = 3,
+} skc_touch_phase;
+
+/**
+ * 喂入一次触摸事件（单指平移 / 多指缩放 / 双击复位 / 惯性滑动都在 canvas_core 内完成）。
+ *
+ * ids/xs/ys 为「本次事件后仍按下的所有触点」，count 为触点数量（0 表示全部抬起）；
+ * 坐标为画布本地逻辑像素；timestamp_ms 为单调时钟毫秒（用于速度估计与双击判定）。
+ * 只更新相机状态，不触发绘制，调用方随后自行触发重绘。
+ * 返回 true 表示相机发生了变化（或启动了惯性动画）。
+ */
+bool skc_touch(skc_canvas *canvas, skc_touch_phase phase, int64_t timestamp_ms,
+               const int32_t *ids, const float *xs, const float *ys, int32_t count);
+
+/**
+ * 推进惯性动画。dt_seconds 为距上一帧的秒数；
+ * 返回 false 表示动画结束（本次调用可能已经更新了相机，宿主仍应重绘最后一帧）。
+ */
+bool skc_advance(skc_canvas *canvas, float dt_seconds);
+
+/** 是否正在惯性滑动（宿主据此决定是否继续驱动帧循环） */
+bool skc_is_animating(const skc_canvas *canvas);
+
+/** 相机复位为 scale=1、offset=(0,0)，并停止惯性 */
+void skc_reset_camera(skc_canvas *canvas);
+
+/** 读取当前相机（任一输出指针可为 NULL） */
+void skc_get_camera(const skc_canvas *canvas, float *scale, float *offset_x, float *offset_y);
+
 /**
  * 释放 GPU 上下文，后续调用 skc_render_gl 会返回 false。
  * 调用线程必须已绑定该画布的 GL 上下文；Skia 会在返回前回收自己的 GPU 资源。

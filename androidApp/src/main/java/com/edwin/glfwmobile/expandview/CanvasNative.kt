@@ -33,6 +33,31 @@ internal object CanvasNative {
 
     external fun nativeLastError(handle: Long): String
 
+    /**
+     * 喂入一次触摸事件（相机/手势逻辑在 canvas_core 内）。
+     * ids/xs/ys 为本次事件后仍按下的全部触点，坐标为 dp；timestampMs 为单调时钟毫秒。
+     * 返回 true 表示相机发生变化或启动了惯性。
+     */
+    external fun nativeTouch(
+        handle: Long,
+        phase: Int,
+        timestampMs: Long,
+        ids: IntArray,
+        xs: FloatArray,
+        ys: FloatArray
+    ): Boolean
+
+    /** 推进惯性动画：dtSeconds 为距上一帧秒数；返回 false 表示动画结束 */
+    external fun nativeAdvance(handle: Long, dtSeconds: Float): Boolean
+
+    /** 是否正在惯性滑动 */
+    external fun nativeIsAnimating(handle: Long): Boolean
+
+    external fun nativeResetCamera(handle: Long)
+
+    /** 返回 [scale, offsetX, offsetY]，便于日志与自动化断言 */
+    external fun nativeGetCamera(handle: Long): FloatArray
+
     init {
         System.loadLibrary("skia_canvas")
     }
@@ -40,4 +65,10 @@ internal object CanvasNative {
     const val BACKEND_RASTER = 0
     const val BACKEND_GPU = 1
     const val BACKEND_AUTO = 2
+
+    /** 与 canvas_core.h 的 skc_touch_phase 对齐 */
+    const val TOUCH_BEGIN = 0
+    const val TOUCH_MOVE = 1
+    const val TOUCH_END = 2
+    const val TOUCH_CANCEL = 3
 }

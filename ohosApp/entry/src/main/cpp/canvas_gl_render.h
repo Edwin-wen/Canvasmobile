@@ -5,6 +5,7 @@
 #include <napi/native_api.h>
 
 #include <string>
+#include <vector>
 
 /**
  * 画布渲染器（对应 Kuikly 侧 viewName = "CanvasGLView"）。
@@ -26,14 +27,37 @@ void SetCanvasGLScene(const std::string &xComponentId, const std::string &sceneJ
 /** 设置指定 XComponent 的像素密度（XComponent 尺寸是物理像素，scene 坐标是 vp） */
 void SetCanvasGLPixelRatio(const std::string &xComponentId, float ratio);
 
+/**
+ * XComponent 原生触摸分发（OH_NativeXComponent_Callback.DispatchTouchEvent 的入口）。
+ * SURFACE 类型的 XComponent 上 ArkTS 的 .onTouch 不可靠，触摸统一走原生回调。
+ */
+void DispatchCanvasGLTouch(OH_NativeXComponent *component, void *window);
+
 /** 设置绘制后端：0=raster 1=gpu 2=auto */
 void SetCanvasGLBackend(const std::string &xComponentId, int32_t mode);
+
+/**
+ * 喂入一次触摸事件（相机/手势逻辑在 canvas_core 内，与 Android / iOS 同一份实现）。
+ * ids/xs/ys 为本次事件后仍按下的全部触点，坐标单位 vp（= 逻辑像素）。
+ */
+void SetCanvasGLTouch(const std::string &xComponentId, int32_t phase, int64_t timestampMs,
+                      const std::vector<int32_t> &ids, const std::vector<float> &xs,
+                      const std::vector<float> &ys);
+
+/** 推进惯性动画；返回 false 表示动画结束 */
+bool AdvanceCanvasGL(const std::string &xComponentId, float dtSeconds);
+
+/** 是否正在惯性滑动 */
+bool IsCanvasGLAnimating(const std::string &xComponentId);
 
 /** napi 导出 */
 napi_value NapiSetCanvasClearColor(napi_env env, napi_callback_info info);
 napi_value NapiSetCanvasScene(napi_env env, napi_callback_info info);
 napi_value NapiSetCanvasPixelRatio(napi_env env, napi_callback_info info);
 napi_value NapiSetCanvasBackend(napi_env env, napi_callback_info info);
+napi_value NapiSetCanvasTouch(napi_env env, napi_callback_info info);
+napi_value NapiAdvanceCanvas(napi_env env, napi_callback_info info);
+napi_value NapiIsCanvasAnimating(napi_env env, napi_callback_info info);
 
 /** 释放全部渲染资源 */
 void ReleaseAllCanvasGLRenderers();

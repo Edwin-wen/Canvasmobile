@@ -31,4 +31,4 @@ set(SKIA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../vcpkg/installed/ohos/arm
 add_subdirectory(${SKC_ROOT} canvasCore)
 
 add_library(entry SHARED napi_init.cpp canvas_gl_render.cpp)
-target_link_libraries(entry PUBLIC libace_napi.z.so libace_ndk.z.so libhilog_ndk.z.so libEGL.so libGLESv3.so libnative_window.so kuikly_shared kuikly_render canvas_core)
+target_link_libraries(entry PUBLIC libace_napi.z.so libace_ndk.z.so libhilog_ndk.z.so libEGL.so libGLESv3.so libnative_window.so libnative_vsync.so kuikly_shared kuikly_render canvas_core)

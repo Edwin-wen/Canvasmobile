@@ -7,13 +7,16 @@
 
 namespace skc {
 
-void Paint(SkCanvas *canvas, const Scene &scene, float dpr) {
+void Paint(SkCanvas *canvas, const Scene &scene, float dpr, const Camera &camera) {
     if (canvas == nullptr) {
         return;
     }
     // scene 使用逻辑像素，这里统一缩放到物理像素
     canvas->save();
     canvas->scale(dpr, dpr);
+    // 相机变换（逻辑像素）：screen = scene * camera.scale + camera.offset
+    canvas->translate(camera.offsetX, camera.offsetY);
+    canvas->scale(camera.scale, camera.scale);
 
     SkPaint paint;
     paint.setAntiAlias(true);

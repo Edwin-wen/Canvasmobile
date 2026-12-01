@@ -20,6 +20,7 @@ endif()
 
 add_library(canvas_core STATIC
         src/scene.cpp
+        src/camera.cpp
         src/painter.cpp
         src/canvas_core.cpp
         src/gpu_surface_gl.cpp)

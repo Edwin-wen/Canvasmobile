@@ -58,7 +58,8 @@ public:
                 int32_t width,
                 int32_t height,
                 const Scene &scene,
-                float dpr) override {
+                float dpr,
+                const Camera &camera) override {
         (void)fbo_id; // Metal 使用 drawable，无 FBO 概念
         if (context_ == nullptr || layer_ == nil || width <= 0 || height <= 0) {
             return false;
@@ -88,7 +89,7 @@ public:
             return false;
         }
 
-        Paint(surface->getCanvas(), scene, dpr);
+        Paint(surface->getCanvas(), scene, dpr, camera);
         // 先把 Skia 的绘制命令提交到 queue，再用同一个 queue present：
         // Metal 同一队列内的 command buffer 按提交顺序执行，保证画面已完成。
         context_->flushAndSubmit(surface.get());

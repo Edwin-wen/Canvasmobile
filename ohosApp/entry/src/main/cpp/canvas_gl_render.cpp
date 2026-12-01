@@ -3,6 +3,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <hilog/log.h>
+#include <native_vsync/native_vsync.h>
 #include <native_window/external_window.h>
 
 #include <cstring>
@@ -114,6 +115,140 @@ public:
         DrawFrame();
     }
 
+    /**
+     * 触摸事件：只在已有 renderer 时更新相机（Surface 未创建前忽略，避免凭空造实例）。
+     * 与 SetScene 一样在 UI 线程同步重绘。
+     */
+    /**
+     * 原生触摸分发（SURFACE 类型 XComponent 上 ArkTS 的 .onTouch 不可靠，统一走这里）。
+     * touchPoints[i].x/y 相对 XComponent、单位 px，这里除以 pixelRatio 转成 vp。
+     */
+    void DispatchTouch(const OH_NativeXComponent_TouchEvent &event) {
+        int32_t phase = 1;
+        switch (event.type) {
+            case OH_NATIVEXCOMPONENT_DOWN: phase = 0; break;
+            case OH_NATIVEXCOMPONENT_UP: phase = 2; break;
+            case OH_NATIVEXCOMPONENT_MOVE: phase = 1; break;
+            case OH_NATIVEXCOMPONENT_CANCEL: phase = 3; break;
+            default: return;
+        }
+        const float ratio = pixelRatio_ > 0.0f ? pixelRatio_ : 1.0f;
+        std::vector<int32_t> ids;
+        std::vector<float> xs;
+        std::vector<float> ys;
+        for (uint32_t i = 0; i < event.numPoints; ++i) {
+            const OH_NativeXComponent_TouchPoint &point = event.touchPoints[i];
+            // 注意：鸿蒙只在 DOWN 点上把 isPressed 置 true，MOVE 点是 type=MOVE、isPressed=false，
+            // 因此不能用 isPressed 过滤，而是排除「本次抬起」的点。
+            if (point.type == OH_NATIVEXCOMPONENT_UP) {
+                continue;
+            }
+            ids.push_back(point.id);
+            xs.push_back(point.x / ratio);
+            ys.push_back(point.y / ratio);
+        }
+        if (phase != 1) {
+            LOG_INFO("touch phase=%{public}d points=%{public}u active=%{public}zu x0=%{public}.1f y0=%{public}.1f",
+                     phase, event.numPoints, ids.size(), xs.empty() ? 0.0f : xs[0],
+                     ys.empty() ? 0.0f : ys[0]);
+        }
+        Touch(phase, event.timeStamp / 1000000, ids, xs, ys);
+    }
+
+    bool Touch(int32_t phase, int64_t timestamp_ms, const std::vector<int32_t> &ids,
+               const std::vector<float> &xs, const std::vector<float> &ys) {
+        if (core_ == nullptr) {
+            return false;
+        }
+        const bool changed =
+            skc_touch(core_, static_cast<skc_touch_phase>(phase), timestamp_ms, ids.data(),
+                      xs.data(), ys.data(), static_cast<int32_t>(ids.size()));
+        if (changed || skc_is_animating(core_)) {
+            DrawFrame();
+        }
+        if (phase == 2 && ids.empty()) {
+            LogCamera("release");
+        }
+        if (skc_is_animating(core_)) {
+            StartAnimation();
+        }
+        return changed;
+    }
+
+    /** 惯性：用 OH_NativeVSync 逐帧推进，与 iOS 的 CADisplayLink / Android 的 Choreographer 对齐 */
+    void StopAnimation() {
+        frameRequested_ = false;
+        lastFrameNs_ = 0;
+        if (vsync_ != nullptr) {
+            OH_NativeVSync_Destroy(vsync_);
+            vsync_ = nullptr;
+        }
+    }
+
+    void StartAnimation() {
+        if (vsync_ == nullptr) {
+            static const char *kName = "CanvasGLView";
+            vsync_ = OH_NativeVSync_Create(kName, static_cast<unsigned int>(std::strlen(kName)));
+        }
+        if (vsync_ == nullptr || frameRequested_) {
+            return;
+        }
+        lastFrameNs_ = 0;
+        frameRequested_ = true;
+        OH_NativeVSync_RequestFrame(vsync_, &CanvasGLRenderer::OnVsync, this);
+    }
+
+    static void OnVsync(long long timestamp, void *data) {
+        static_cast<CanvasGLRenderer *>(data)->OnFrame(static_cast<int64_t>(timestamp));
+    }
+
+    void OnFrame(int64_t timestamp_ns) {
+        frameRequested_ = false;
+        if (core_ == nullptr) {
+            return;
+        }
+        float dt = 1.0f / 60.0f;
+        if (lastFrameNs_ != 0) {
+            dt = static_cast<float>(timestamp_ns - lastFrameNs_) / 1.0e9f;
+        }
+        if (dt <= 0.0f) {
+            dt = 1.0f / 60.0f;
+        }
+        if (dt > 0.05f) {
+            dt = 0.05f;
+        }
+        lastFrameNs_ = timestamp_ns;
+        const bool more = skc_advance(core_, dt);
+        // 关键：vsync 回调在独立线程，DrawFrame 会在锁内 makeCurrent，
+        // 结束时释放上下文，否则 UI 线程持有时这里会 EGL_BAD_ACCESS、画面只剩首尾帧。
+        DrawFrame();
+        if (more && !shutDown_) {
+            frameRequested_ = true;
+            OH_NativeVSync_RequestFrame(vsync_, &CanvasGLRenderer::OnVsync, this);
+        } else {
+            lastFrameNs_ = 0;
+            if (!more) {
+                LogCamera("fling-end");
+            }
+        }
+    }
+
+    bool Advance(float dt_seconds) {
+        if (core_ == nullptr) {
+            return false;
+        }
+        const bool more = skc_advance(core_, dt_seconds);
+        DrawFrame();
+        if (!more) {
+            LogCamera("fling-end");
+        }
+        return more;
+    }
+
+    bool IsAnimating() const {
+        return core_ != nullptr && skc_is_animating(core_);
+    }
+
     void OnSurfaceCreated(OH_NativeXComponent *component, void *window) {
         if (window == nullptr) {
             LOG_ERROR("%{public}s", "OnSurfaceCreated: window is null");
@@ -127,7 +262,8 @@ public:
         if (core_ == nullptr) {
             core_ = skc_create();
         }
-        // 同一个 renderer 被复用（Surface 重建）时，先按序释放旧资源
+        // 同一个 renderer 被复用（Surface 重建）时，先停动画并按序释放旧资源
+        StopAnimation();
         ReleaseGpuContext();
         if (MakeCurrent()) {
             DestroyGLResources();
@@ -174,10 +310,6 @@ public:
                 skc_set_size(core_, width_, height_, pixelRatio_);
             }
         }
-        if (!MakeCurrent()) {
-            return;
-        }
-        glViewport(0, 0, width_, height_);
         DrawFrame();
     }
 
@@ -188,6 +320,19 @@ public:
     }
 
 private:
+    /** 手势结束时打一条相机快照，供 hilog 断言（tag = CanvasGLView） */
+    void LogCamera(const char *reason) {
+        if (core_ == nullptr) {
+            return;
+        }
+        float scale = 1.0f;
+        float offset_x = 0.0f;
+        float offset_y = 0.0f;
+        skc_get_camera(core_, &scale, &offset_x, &offset_y);
+        LOG_INFO("camera(%{public}s) scale=%{public}.3f x=%{public}.2f y=%{public}.2f", reason,
+                 scale, offset_x, offset_y);
+    }
+
     bool EnsureEGL() {
         if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
             return true;
@@ -304,13 +449,24 @@ private:
         return shader;
     }
 
+    /**
+     * 绘制入口：UI 线程（触摸/属性变更）与 vsync 线程（惯性）都会调用，必须串行化。
+     * 每帧结束把 EGLContext 释放掉，否则另一个线程 eglMakeCurrent 会 EGL_BAD_ACCESS。
+     */
     void DrawFrame() {
+        std::lock_guard<std::mutex> lock(drawMutex_);
+        DrawFrameLocked();
+        ReleaseCurrent();
+    }
+
+    void DrawFrameLocked() {
         if (eglWindow_ == EGL_NO_SURFACE || width_ <= 0 || height_ <= 0) {
             return;
         }
-        // 同一 UI 线程上多个 XComponent 的 EGLContext 会互相抢占，
+        // 同一线程上多个 XComponent 的 EGLContext 会互相抢占，
         // 任何 GL / Skia-GL 调用前都必须先把自己的现场切回来。
         if (!MakeCurrent()) {
+            LOG_ERROR("DrawFrame makeCurrent failed eglError=%{public}d", eglGetError());
             return;
         }
 
@@ -360,6 +516,17 @@ private:
     }
 
     /**
+     * 主动释放 EGL 现场。
+     * 惯性帧由 OH_NativeVSync 的独立线程绘制，而 EGLContext 同一时刻只能在一个线程 current；
+     * 每帧画完就释放，另一个线程才能 makeCurrent（否则 EGL_BAD_ACCESS）。
+     */
+    void ReleaseCurrent() {
+        if (display_ != EGL_NO_DISPLAY) {
+            eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+    }
+
+    /**
      * 把本 renderer 的 EGL 现场切回当前线程。
      * 同一 UI 线程上多个 XComponent 各自持有 EGLContext，后创建的那个会成为 current，
      * 因此任何 GL 调用前都要显式切回，否则会操作到别的画布的上下文。
@@ -404,7 +571,8 @@ private:
             return;
         }
         shutDown_ = true;
-
+        StopAnimation();
+        std::lock_guard<std::mutex> lock(drawMutex_);
         ReleaseGpuContext();
         if (MakeCurrent()) {
             DestroyGLResources();
@@ -471,6 +639,10 @@ private:
     std::vector<uint8_t> pixels_;
     int32_t width_ = 0;
     int32_t height_ = 0;
+    std::mutex drawMutex_;
+    OH_NativeVSync *vsync_ = nullptr;
+    bool frameRequested_ = false;
+    int64_t lastFrameNs_ = 0;
     float pixelRatio_ = 1.0f;
     int32_t backend_ = 2; // 0=raster 1=gpu 2=auto
     bool gpuAttached_ = false;
@@ -602,8 +774,7 @@ void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window) {
 }
 
 void DispatchTouchEventCB(OH_NativeXComponent *component, void *window) {
-    (void)component;
-    (void)window;
+    DispatchCanvasGLTouch(component, window);
 }
 
 OH_NativeXComponent_Callback g_canvasCallback = {
@@ -661,6 +832,45 @@ void SetCanvasGLBackend(const std::string &xComponentId, int32_t mode) {
     if (renderer != nullptr) {
         renderer->SetBackend(mode);
     }
+}
+
+void DispatchCanvasGLTouch(OH_NativeXComponent *component, void *window) {
+    if (component == nullptr || window == nullptr) {
+        return;
+    }
+    CanvasGLRenderer *renderer = FindRenderer(GetXComponentId(component));
+    if (renderer == nullptr) {
+        return;
+    }
+    OH_NativeXComponent_TouchEvent event{};
+    if (OH_NativeXComponent_GetTouchEvent(component, window, &event) !=
+        OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
+        return;
+    }
+    renderer->DispatchTouch(event);
+}
+
+void SetCanvasGLTouch(const std::string &xComponentId, int32_t phase, int64_t timestampMs,
+                      const std::vector<int32_t> &ids, const std::vector<float> &xs,
+                      const std::vector<float> &ys) {
+    CanvasGLRenderer *renderer = FindRenderer(xComponentId);
+    if (renderer == nullptr) {
+        return;
+    }
+    renderer->Touch(phase, timestampMs, ids, xs, ys);
+}
+
+bool AdvanceCanvasGL(const std::string &xComponentId, float dtSeconds) {
+    CanvasGLRenderer *renderer = FindRenderer(xComponentId);
+    if (renderer == nullptr) {
+        return false;
+    }
+    return renderer->Advance(dtSeconds);
+}
+
+bool IsCanvasGLAnimating(const std::string &xComponentId) {
+    CanvasGLRenderer *renderer = FindRenderer(xComponentId);
+    return renderer != nullptr && renderer->IsAnimating();
 }
 
 void SetCanvasGLPixelRatio(const std::string &xComponentId, float ratio) {
@@ -756,6 +966,105 @@ napi_value NapiSetCanvasBackend(napi_env env, napi_callback_info info) {
     }
     SetCanvasGLBackend(std::string(idBuffer, idLength), mode);
     return nullptr;
+}
+
+namespace {
+
+napi_value BoolValue(napi_env env, bool value) {
+    napi_value result = nullptr;
+    napi_get_boolean(env, value, &result);
+    return result;
+}
+
+} // namespace
+
+napi_value NapiSetCanvasTouch(napi_env env, napi_callback_info info) {
+    size_t argc = 6;
+    napi_value args[6] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 6) {
+        LOG_ERROR("%{public}s", "setCanvasTouch: invalid arguments");
+        return nullptr;
+    }
+    char idBuffer[OH_XCOMPONENT_ID_LEN_MAX + 1] = {'\0'};
+    size_t idLength = 0;
+    if (napi_get_value_string_utf8(env, args[0], idBuffer, sizeof(idBuffer), &idLength) != napi_ok) {
+        return nullptr;
+    }
+    int32_t phase = 1;
+    if (napi_get_value_int32(env, args[1], &phase) != napi_ok) {
+        return nullptr;
+    }
+    double timestamp_ms = 0.0;
+    if (napi_get_value_double(env, args[2], &timestamp_ms) != napi_ok) {
+        return nullptr;
+    }
+    uint32_t count = 0;
+    if (napi_get_array_length(env, args[3], &count) != napi_ok) {
+        return nullptr;
+    }
+    std::vector<int32_t> ids(count);
+    std::vector<float> xs(count);
+    std::vector<float> ys(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        napi_value element = nullptr;
+        if (napi_get_element(env, args[3], i, &element) != napi_ok ||
+            napi_get_value_int32(env, element, &ids[i]) != napi_ok) {
+            return nullptr;
+        }
+        if (napi_get_element(env, args[4], i, &element) != napi_ok) {
+            return nullptr;
+        }
+        double x = 0.0;
+        if (napi_get_value_double(env, element, &x) != napi_ok) {
+            return nullptr;
+        }
+        xs[i] = static_cast<float>(x);
+        if (napi_get_element(env, args[5], i, &element) != napi_ok) {
+            return nullptr;
+        }
+        double y = 0.0;
+        if (napi_get_value_double(env, element, &y) != napi_ok) {
+            return nullptr;
+        }
+        ys[i] = static_cast<float>(y);
+    }
+    SetCanvasGLTouch(std::string(idBuffer, idLength), phase, static_cast<int64_t>(timestamp_ms),
+                     ids, xs, ys);
+    return nullptr;
+}
+
+napi_value NapiAdvanceCanvas(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 2) {
+        LOG_ERROR("%{public}s", "advanceCanvas: invalid arguments");
+        return BoolValue(env, false);
+    }
+    char idBuffer[OH_XCOMPONENT_ID_LEN_MAX + 1] = {'\0'};
+    size_t idLength = 0;
+    if (napi_get_value_string_utf8(env, args[0], idBuffer, sizeof(idBuffer), &idLength) != napi_ok) {
+        return BoolValue(env, false);
+    }
+    double dt = 0.0;
+    if (napi_get_value_double(env, args[1], &dt) != napi_ok) {
+        return BoolValue(env, false);
+    }
+    const bool more = AdvanceCanvasGL(std::string(idBuffer, idLength), static_cast<float>(dt));
+    return BoolValue(env, more);
+}
+
+napi_value NapiIsCanvasAnimating(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 1) {
+        return BoolValue(env, false);
+    }
+    char idBuffer[OH_XCOMPONENT_ID_LEN_MAX + 1] = {'\0'};
+    size_t idLength = 0;
+    if (napi_get_value_string_utf8(env, args[0], idBuffer, sizeof(idBuffer), &idLength) != napi_ok) {
+        return BoolValue(env, false);
+    }
+    return BoolValue(env, IsCanvasGLAnimating(std::string(idBuffer, idLength)));
 }
 
 void ReleaseAllCanvasGLRenderers() {
