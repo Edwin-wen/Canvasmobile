@@ -29,7 +29,19 @@ export const setCanvasPixelRatio: (xComponentId: string, ratio: number) => void;
 export const setCanvasBackend: (xComponentId: string, mode: number) => void;
 
 /**
- * 喂入一次触摸事件（单指平移 / 多指缩放 / 双击复位 / 惯性都在 native 内完成）
+ * 当前 scene 是否含 3D 图元（cube / axes）
+ * @param xComponentId XComponent 组件的 id
+ */
+export const isCanvasScene3D: (xComponentId: string) => boolean;
+
+/**
+ * 3D 轨道相机快照，2D 场景返回 null
+ * @returns [yaw, pitch, zoom, panX, panY]
+ */
+export const getCanvasOrbitCamera: (xComponentId: string) => number[] | null;
+
+/**
+ * 喂入一次触摸事件（3D 场景：单指轨道旋转 / 双指平移缩放；2D 场景：平移 / 捏合）
  * @param xComponentId XComponent 组件的 id
  * @param phase 0=begin 1=move 2=end 3=cancel
  * @param timestampMs 单调时钟毫秒

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "camera3d.h"
 #include "gpu_surface.h"
 #include "painter.h"
 #include "scene.h"
@@ -31,8 +32,10 @@ struct skc_canvas {
     skc_backend requested = SKC_BACKEND_AUTO;
     skc_backend active = SKC_BACKEND_RASTER;
     std::unique_ptr<skc::GpuSurface> gpu;
-    // 手势 + 相机：与 scene 一样只由 UI 线程串行访问
+    // 手势 + 相机：与 scene 一样只由 UI 线程串行访问。
+    // 2D 与 3D 两套相机同时存在，按 scene.has3D() 路由触摸（见 Gesture3DActive）。
     skc::GestureCamera gesture;
+    skc::OrbitGestureCamera gesture3d;
 };
 
 namespace {
@@ -41,6 +44,11 @@ void SetError(skc_canvas *canvas, const char *message) {
     if (canvas != nullptr) {
         canvas->error = message == nullptr ? "" : message;
     }
+}
+
+/** 当前 scene 是否走 3D 手势（3D 场景用轨道相机，2D 场景保持原行为） */
+bool Gesture3DActive(const skc_canvas *canvas) {
+    return canvas != nullptr && canvas->scene.has3D();
 }
 
 } // namespace
@@ -206,7 +214,7 @@ bool skc_render_gl(skc_canvas *canvas, uint32_t fbo_id, int32_t width, int32_t h
         return false;
     }
     if (!canvas->gpu->render(fbo_id, width, height, canvas->scene, canvas->dpr,
-                             canvas->gesture.camera())) {
+                             canvas->gesture.camera(), canvas->gesture3d.camera())) {
         SetError(canvas, "gpu render failed");
         return false;
     }
@@ -257,7 +265,8 @@ bool skc_render_raster(skc_canvas *canvas,
         return false;
     }
 
-    skc::Paint(surface->getCanvas(), canvas->scene, canvas->dpr, canvas->gesture.camera());
+    skc::Paint(surface->getCanvas(), canvas->scene, canvas->dpr, canvas->gesture.camera(),
+               canvas->gesture3d.camera(), width, height);
     canvas->error.clear();
     return true;
 }
@@ -277,6 +286,14 @@ bool skc_touch(skc_canvas *canvas, skc_touch_phase phase, int64_t timestamp_ms,
         // 参数非法：按「全部抬起」处理，避免相机卡在奇怪状态
         count = 0;
     }
+    if (Gesture3DActive(canvas)) {
+        std::vector<skc::TouchPoint3D> points3d(points.size());
+        for (size_t i = 0; i < points.size(); ++i) {
+            points3d[i] = skc::TouchPoint3D{points[i].id, points[i].x, points[i].y};
+        }
+        return canvas->gesture3d.OnTouch(static_cast<skc::TouchPhase3D>(phase), timestamp_ms,
+                                         points3d.data(), count);
+    }
     return canvas->gesture.OnTouch(static_cast<skc::TouchPhase>(phase), timestamp_ms,
                                    points.data(), count);
 }
@@ -285,16 +302,24 @@ bool skc_advance(skc_canvas *canvas, float dt_seconds) {
     if (canvas == nullptr) {
         return false;
     }
+    if (Gesture3DActive(canvas)) {
+        return canvas->gesture3d.Advance(dt_seconds);
+    }
     return canvas->gesture.Advance(dt_seconds);
 }
 
 bool skc_is_animating(const skc_canvas *canvas) {
-    return canvas != nullptr && canvas->gesture.IsAnimating();
+    if (canvas == nullptr) {
+        return false;
+    }
+    return Gesture3DActive(canvas) ? canvas->gesture3d.IsAnimating()
+                                  : canvas->gesture.IsAnimating();
 }
 
 void skc_reset_camera(skc_canvas *canvas) {
     if (canvas != nullptr) {
         canvas->gesture.Reset();
+        canvas->gesture3d.Reset();
     }
 }
 
@@ -310,6 +335,31 @@ void skc_get_camera(const skc_canvas *canvas, float *scale, float *offset_x, flo
     if (offset_y != nullptr) {
         *offset_y = camera.offsetY;
     }
+}
+
+void skc_get_camera3d(const skc_canvas *canvas, float *yaw_deg, float *pitch_deg, float *zoom,
+                      float *pan_x, float *pan_y) {
+    const skc::Camera3D camera =
+        canvas == nullptr ? skc::Camera3D{} : canvas->gesture3d.camera();
+    if (yaw_deg != nullptr) {
+        *yaw_deg = camera.yawDeg;
+    }
+    if (pitch_deg != nullptr) {
+        *pitch_deg = camera.pitchDeg;
+    }
+    if (zoom != nullptr) {
+        *zoom = camera.zoom;
+    }
+    if (pan_x != nullptr) {
+        *pan_x = camera.panX;
+    }
+    if (pan_y != nullptr) {
+        *pan_y = camera.panY;
+    }
+}
+
+bool skc_scene_has_3d(const skc_canvas *canvas) {
+    return canvas != nullptr && canvas->scene.has3D();
 }
 
 const char *skc_last_error(const skc_canvas *canvas) {

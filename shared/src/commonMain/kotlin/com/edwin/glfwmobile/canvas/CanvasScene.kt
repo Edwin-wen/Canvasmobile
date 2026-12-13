@@ -57,8 +57,61 @@ internal class CanvasScene private constructor(internal val json: String) {
             "color" to color.toArgbHex().jsonString()
         )
 
+        /**
+         * 轴对齐立方体：6 个面 6 种颜色，顺序固定 [+X, -X, +Y, -Y, +Z, -Z]。
+         * 坐标为世界坐标（与屏幕像素无关），由 3D 轨道相机投影。
+         */
+        fun cube(
+            x: Float,
+            y: Float,
+            z: Float,
+            size: Float,
+            colors: List<Long>
+        ): Builder = append(
+            "cube",
+            "x" to x.toJsonNumber(),
+            "y" to y.toJsonNumber(),
+            "z" to z.toJsonNumber(),
+            "size" to size.toJsonNumber(),
+            "colors" to colors.toColorArrayJson()
+        )
+
+        /**
+         * 世界坐标轴：+X/+Y/+Z 正半轴 + 负半轴虚线。
+         * [colors] 为 3 个正半轴颜色；[negativeColors] 省略时按 40% alpha 推导。
+         */
+        fun axes(
+            x: Float,
+            y: Float,
+            z: Float,
+            length: Float,
+            negativeLength: Float,
+            colors: List<Long>,
+            negativeColors: List<Long>? = null
+        ): Builder {
+            require(colors.size == AXIS_COUNT) { "axes colors must have $AXIS_COUNT elements" }
+            require(negativeColors == null || negativeColors.size == AXIS_COUNT) {
+                "axes negativeColors must have $AXIS_COUNT elements"
+            }
+            val fields = mutableListOf(
+                "x" to x.toJsonNumber(),
+                "y" to y.toJsonNumber(),
+                "z" to z.toJsonNumber(),
+                "length" to length.toJsonNumber(),
+                "negativeLength" to negativeLength.toJsonNumber(),
+                "colors" to colors.toColorArrayJson()
+            )
+            if (negativeColors != null) {
+                fields += "negativeColors" to negativeColors.toColorArrayJson()
+            }
+            return append("axes", fields)
+        }
+
         /** 每个 op 都以 `"op":"<name>"` 开头，字段顺序固定，便于跨端 diff */
-        private fun append(op: String, vararg fields: Pair<String, String>): Builder {
+        private fun append(op: String, vararg fields: Pair<String, String>): Builder =
+            append(op, fields.toList())
+
+        private fun append(op: String, fields: List<Pair<String, String>>): Builder {
             if (count++ > 0) {
                 ops.append(',')
             }
@@ -81,6 +134,15 @@ internal class CanvasScene private constructor(internal val json: String) {
 
 internal fun canvasScene(block: CanvasScene.Builder.() -> Unit): CanvasScene =
     CanvasScene.Builder().apply(block).build()
+
+/** 立方体面的数量，与 cppCore 的 kCubeFaceCount 对齐 */
+internal const val CUBE_FACE_COUNT = 6
+
+/** 坐标轴数量，与 cppCore 的 kAxisCount 对齐 */
+internal const val AXIS_COUNT = 3
+
+private fun List<Long>.toColorArrayJson(): String =
+    joinToString(prefix = "[", postfix = "]", separator = ",") { it.toArgbHex().jsonString() }
 
 /** 0xAARRGGBB -> "#AARRGGBB"，与 C++ 侧 ParseColor 的 8 位分支对齐 */
 private fun Long.toArgbHex(): String {

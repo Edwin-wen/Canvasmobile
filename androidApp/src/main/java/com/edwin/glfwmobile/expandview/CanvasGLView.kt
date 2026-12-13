@@ -562,6 +562,18 @@ private fun logCamera(handle: Long, reason: String) {
     if (handle == 0L) {
         return
     }
+    // 3D 场景打轨道相机，2D 场景保持原来的 scale/offset 日志
+    if (CanvasNative.nativeSceneHas3D(handle)) {
+        val camera = CanvasNative.nativeGetCamera3D(handle)
+        if (camera.size >= 5) {
+            Log.i(
+                "CanvasGLView",
+                "camera3d($reason) yaw=${camera[0]} pitch=${camera[1]} zoom=${camera[2]} " +
+                    "panX=${camera[3]} panY=${camera[4]}"
+            )
+        }
+        return
+    }
     val camera = CanvasNative.nativeGetCamera(handle)
     if (camera.size >= 3) {
         Log.i("CanvasGLView", "camera($reason) scale=${camera[0]} x=${camera[1]} y=${camera[2]}")

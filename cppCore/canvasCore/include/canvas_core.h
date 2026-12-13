@@ -112,7 +112,10 @@ typedef enum skc_touch_phase {
 } skc_touch_phase;
 
 /**
- * 喂入一次触摸事件（单指平移 / 多指缩放 / 双击复位 / 惯性滑动都在 canvas_core 内完成）。
+ * 喂入一次触摸事件。
+ *
+ * - scene 含 3D 图元（cube / axes）时：单指轨道旋转、双指平移 + 捏合缩放、双击复位、惯性；
+ * - 否则：2D 平移 / 缩放 / 双击复位 / 惯性（见 2D 相机）。
  *
  * ids/xs/ys 为「本次事件后仍按下的所有触点」，count 为触点数量（0 表示全部抬起）；
  * 坐标为画布本地逻辑像素；timestamp_ms 为单调时钟毫秒（用于速度估计与双击判定）。
@@ -131,11 +134,21 @@ bool skc_advance(skc_canvas *canvas, float dt_seconds);
 /** 是否正在惯性滑动（宿主据此决定是否继续驱动帧循环） */
 bool skc_is_animating(const skc_canvas *canvas);
 
-/** 相机复位为 scale=1、offset=(0,0)，并停止惯性 */
+/** 相机复位：2D 相机回到 scale=1/offset=(0,0)，3D 相机回到默认视角，并停止惯性 */
 void skc_reset_camera(skc_canvas *canvas);
 
-/** 读取当前相机（任一输出指针可为 NULL） */
+/** 读取当前 2D 相机（任一输出指针可为 NULL） */
 void skc_get_camera(const skc_canvas *canvas, float *scale, float *offset_x, float *offset_y);
+
+/**
+ * 读取当前 3D 轨道相机（任一输出指针可为 NULL）。
+ * 不含 3D 图元的 scene 也返回默认视角，便于各端日志与断言。
+ */
+void skc_get_camera3d(const skc_canvas *canvas, float *yaw_deg, float *pitch_deg, float *zoom,
+                      float *pan_x, float *pan_y);
+
+/** 当前 scene 是否含 3D 图元（手势路由 / 各端日志用） */
+bool skc_scene_has_3d(const skc_canvas *canvas);
 
 /**
  * 释放 GPU 上下文，后续调用 skc_render_gl 会返回 false。

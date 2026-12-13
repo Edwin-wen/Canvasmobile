@@ -50,6 +50,16 @@ bool AdvanceCanvasGL(const std::string &xComponentId, float dtSeconds);
 /** 是否正在惯性滑动 */
 bool IsCanvasGLAnimating(const std::string &xComponentId);
 
+/**
+ * 当前 scene 是否含 3D 图元（cube / axes）。
+ * 3D 场景的相机是轨道相机（yaw/pitch/zoom/pan），2D 场景仍是 scale/offset。
+ */
+bool IsCanvasGLScene3D(const std::string &xComponentId);
+
+/** 3D 相机快照；场景不含 3D 图元时返回 false 且不写 out */
+bool GetCanvasGLOrbitCamera(const std::string &xComponentId, float *yawDeg, float *pitchDeg,
+                            float *zoom, float *panX, float *panY);
+
 /** napi 导出 */
 napi_value NapiSetCanvasClearColor(napi_env env, napi_callback_info info);
 napi_value NapiSetCanvasScene(napi_env env, napi_callback_info info);
@@ -58,6 +68,8 @@ napi_value NapiSetCanvasBackend(napi_env env, napi_callback_info info);
 napi_value NapiSetCanvasTouch(napi_env env, napi_callback_info info);
 napi_value NapiAdvanceCanvas(napi_env env, napi_callback_info info);
 napi_value NapiIsCanvasAnimating(napi_env env, napi_callback_info info);
+napi_value NapiIsCanvasScene3D(napi_env env, napi_callback_info info);
+napi_value NapiGetCanvasOrbitCamera(napi_env env, napi_callback_info info);
 
 /** 释放全部渲染资源 */
 void ReleaseAllCanvasGLRenderers();

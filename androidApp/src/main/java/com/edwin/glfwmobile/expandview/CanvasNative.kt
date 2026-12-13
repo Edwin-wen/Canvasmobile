@@ -58,6 +58,12 @@ internal object CanvasNative {
     /** 返回 [scale, offsetX, offsetY]，便于日志与自动化断言 */
     external fun nativeGetCamera(handle: Long): FloatArray
 
+    /** 返回 [yaw, pitch, zoom, panX, panY]，3D 轨道相机的当前状态 */
+    external fun nativeGetCamera3D(handle: Long): FloatArray
+
+    /** 当前 scene 是否含 3D 图元（cube / axes） */
+    external fun nativeSceneHas3D(handle: Long): Boolean
+
     init {
         System.loadLibrary("skia_canvas")
     }

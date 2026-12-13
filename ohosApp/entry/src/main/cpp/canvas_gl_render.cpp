@@ -249,6 +249,21 @@ public:
         return core_ != nullptr && skc_is_animating(core_);
     }
 
+    /** 当前 scene 是否含 3D 图元（cube / axes） */
+    bool SceneHas3D() const {
+        return core_ != nullptr && skc_scene_has_3d(core_);
+    }
+
+    /** 3D 轨道相机快照；场景不含 3D 图元时返回 false */
+    bool GetOrbitCamera(float *yawDeg, float *pitchDeg, float *zoom, float *panX,
+                        float *panY) const {
+        if (core_ == nullptr || !skc_scene_has_3d(core_)) {
+            return false;
+        }
+        skc_get_camera3d(core_, yawDeg, pitchDeg, zoom, panX, panY);
+        return true;
+    }
+
     void OnSurfaceCreated(OH_NativeXComponent *component, void *window) {
         if (window == nullptr) {
             LOG_ERROR("%{public}s", "OnSurfaceCreated: window is null");
@@ -320,9 +335,25 @@ public:
     }
 
 private:
-    /** 手势结束时打一条相机快照，供 hilog 断言（tag = CanvasGLView） */
+    /**
+     * 手势结束时打一条相机快照，供 hilog 断言（tag = CanvasGLView）。
+     * 3D 场景（含 cube / axes）输出轨道相机的 yaw/pitch/zoom/pan，2D 场景保持 scale/offset。
+     */
     void LogCamera(const char *reason) {
         if (core_ == nullptr) {
+            return;
+        }
+        if (skc_scene_has_3d(core_)) {
+            float yaw = 0.0f;
+            float pitch = 0.0f;
+            float zoom = 1.0f;
+            float pan_x = 0.0f;
+            float pan_y = 0.0f;
+            skc_get_camera3d(core_, &yaw, &pitch, &zoom, &pan_x, &pan_y);
+            LOG_INFO(
+                "camera3d(%{public}s) yaw=%{public}.2f pitch=%{public}.2f zoom=%{public}.3f "
+                "panX=%{public}.2f panY=%{public}.2f",
+                reason, yaw, pitch, zoom, pan_x, pan_y);
             return;
         }
         float scale = 1.0f;
@@ -873,6 +904,20 @@ bool IsCanvasGLAnimating(const std::string &xComponentId) {
     return renderer != nullptr && renderer->IsAnimating();
 }
 
+bool IsCanvasGLScene3D(const std::string &xComponentId) {
+    CanvasGLRenderer *renderer = FindRenderer(xComponentId);
+    return renderer != nullptr && renderer->SceneHas3D();
+}
+
+bool GetCanvasGLOrbitCamera(const std::string &xComponentId, float *yawDeg, float *pitchDeg,
+                            float *zoom, float *panX, float *panY) {
+    CanvasGLRenderer *renderer = FindRenderer(xComponentId);
+    if (renderer == nullptr || !renderer->SceneHas3D()) {
+        return false;
+    }
+    return renderer->GetOrbitCamera(yawDeg, pitchDeg, zoom, panX, panY);
+}
+
 void SetCanvasGLPixelRatio(const std::string &xComponentId, float ratio) {
     CanvasGLRenderer *renderer = GetOrCreateRenderer(xComponentId);
     if (renderer != nullptr) {
@@ -1051,6 +1096,62 @@ napi_value NapiAdvanceCanvas(napi_env env, napi_callback_info info) {
     }
     const bool more = AdvanceCanvasGL(std::string(idBuffer, idLength), static_cast<float>(dt));
     return BoolValue(env, more);
+}
+
+napi_value NapiIsCanvasScene3D(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 1) {
+        return BoolValue(env, false);
+    }
+    char idBuffer[OH_XCOMPONENT_ID_LEN_MAX + 1] = {'\0'};
+    size_t idLength = 0;
+    if (napi_get_value_string_utf8(env, args[0], idBuffer, sizeof(idBuffer), &idLength) != napi_ok) {
+        return BoolValue(env, false);
+    }
+    return BoolValue(env, IsCanvasGLScene3D(std::string(idBuffer, idLength)));
+}
+
+/** 返回 [yaw, pitch, zoom, panX, panY] 或 null（2D 场景），供调试与自动化断言 */
+napi_value NapiGetCanvasOrbitCamera(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 1) {
+        napi_value null_value = nullptr;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    char idBuffer[OH_XCOMPONENT_ID_LEN_MAX + 1] = {'\0'};
+    size_t idLength = 0;
+    if (napi_get_value_string_utf8(env, args[0], idBuffer, sizeof(idBuffer), &idLength) != napi_ok) {
+        napi_value null_value = nullptr;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float zoom = 1.0f;
+    float pan_x = 0.0f;
+    float pan_y = 0.0f;
+    if (!GetCanvasGLOrbitCamera(std::string(idBuffer, idLength), &yaw, &pitch, &zoom, &pan_x,
+                                &pan_y)) {
+        napi_value null_value = nullptr;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    napi_value result = nullptr;
+    if (napi_create_array_with_length(env, 5, &result) != napi_ok) {
+        napi_value null_value = nullptr;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    const float values[5] = {yaw, pitch, zoom, pan_x, pan_y};
+    for (uint32_t i = 0; i < 5; ++i) {
+        napi_value element = nullptr;
+        napi_create_double(env, values[i], &element);
+        napi_set_element(env, result, i, element);
+    }
+    return result;
 }
 
 napi_value NapiIsCanvasAnimating(napi_env env, napi_callback_info info) {

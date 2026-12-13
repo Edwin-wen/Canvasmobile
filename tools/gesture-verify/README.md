@@ -1,18 +1,39 @@
-# 画布手势验证脚本
+# 画布手势验证脚本（3D）
 
-对应方案：[docs/plan/手势接入与相机变换方案.md](../../docs/plan/手势接入与相机变换方案.md) 第 8 节。
+对应方案：[docs/plan/3D画布与轨道相机方案.md](../../docs/plan/3D画布与轨道相机方案.md) 第 7 节。
+当前画布页是 **3D 立方体 + 世界坐标轴**；2D 正方形验证脚本（`capture_h5.cjs` / `verify.py` /
+`run_android.sh`）保留作历史参考，页面内容已不再是 2D。
 
 ## 目录
 
 | 文件 | 作用 |
 | --- | --- |
-| `capture_h5.cjs` | 用 puppeteer-core + CDP 注入单指/双指触摸，截图并收集相机日志 |
-| `verify.py` | 从截图测正方形 bbox、从相机日志断言平移/缩放/双击复位/惯性 |
-| `run_h5.sh` | 起本地静态服务 → 抓 H5 证据 → 断言（H5 全自动） |
-| `run_android.sh` | 装包启动 → adb 单指/双击 + sendevent 多指 → 截图 + logcat 断言 |
+| `capture_h5_3d.cjs` | H5：CDP 注入单指/双指触摸，按「截图 → 当时 camera3d」配对写入 `scenarios.json` |
+| `verify3d.py` | **独立复算**第 3 节投影，把每张截图的可见面质心、可见/剔除状态、相机数值逐项断言 |
+| `run_h5.sh` | H5 全自动：静态服务 → 抓证据 → 断言 |
+| `run_android_3d.sh` | Android：sendevent 注入 MT-B（需 adb root）→ 截图 + logcat 断言 |
+| `run_ohos_3d.sh` | 鸿蒙真机：`uitest uiInput` 单指旋转 / 双击复位 / 俯仰 → 截图 + hilog 断言 |
+| `capture_h5.cjs` / `verify.py` / `run_android.sh` | **历史** 2D 正方形验证（当前页面已改为 3D，跑不通属预期） |
 | `out/` | 运行产物（截图 / 日志），不入库 |
 
-## H5（全自动）
+## H5（全自动，3D）
+
+判定内容（`verify3d.py h5`）：
+
+- `verify3d.py` 用 Python 独立实现一遍投影（yaw/pitch/zoom/pan → 透视投影 → 面质心），
+  与截图里 6 个面颜色的实际质心比较（容差 10px）；
+- 背面剔除：当前视角不可见的颜色不应出现大面积像素；
+- 相机数值：单指 `+150px → yaw -60°`、俯仰 `+120px → +48°`、夹紧 `±89°`、
+  双指 `100→200 → zoom=2`、双指平移 `(+80,+60)`、双击复位、惯性继续旋转；
+- 6 张旋转 + 俯仰截图里出现过全部 6 个面；三根坐标轴颜色可见。
+
+```bash
+cd tools/gesture-verify
+npm install                 # 只装 puppeteer-core，不下载 Chrome
+./run_h5.sh                 # 默认端口 8124，产物在 out/h5-3d
+```
+
+## H5（历史 2D 脚本）
 
 前置：
 
@@ -45,58 +66,47 @@ npm install                 # 只装 puppeteer-core，不下载 Chrome
 
 ```bash
 cd tools/gesture-verify
-./run_android.sh            # 产物在 out/android
+./run_android_3d.sh         # 产物在 out/android-3d
 ```
 
-判定内容与 H5 相同（dp 换算 dpr = density/160），多指用 `sendevent` 的 MT-B 协议注入：
+判定内容（`verify3d.py android`）：
+
+- 截图里立方体 6 个面的可见状态与质心，与 `camera3d` 日志复算的投影一致；
+- 单指 `150dp → yaw -60°`、连续 4 次累计 `-240°`；竖直 `120dp → pitch +48°`，夹紧 `±89°`；
+- 双指 `100dp→200dp → zoom=2`；双指同向拖 `(+80dp,+60dp)`；双击复位；惯性继续旋转；
+- 6 面并集、三根坐标轴颜色。
+
+多指用 `sendevent` 的 MT-B 协议注入。**本机 Android 16 模拟器要求额外带
+`ABS_MT_TOUCH_MAJOR(48)=20` 与 `ABS_MT_PRESSURE(58)=512`**，否则 InputDispatcher 不认这次按下
+（表现为手势完全没反应、日志里没有 `camera3d`）：
 
 ```
-ABS_MT_SLOT(47) / ABS_MT_TRACKING_ID(57) / ABS_MT_POSITION_X(53) / ABS_MT_POSITION_Y(54) + SYN_REPORT
+ABS_MT_SLOT(47) / ABS_MT_TRACKING_ID(57) / ABS_MT_TOUCH_MAJOR(48) / ABS_MT_PRESSURE(58)
+/ ABS_MT_POSITION_X(53) / ABS_MT_POSITION_Y(54) + SYN_REPORT
 ```
 
 > 真机没有 root 时无法 `sendevent`，可只跑单指/双击（`adb shell input swipe/tap`），
 > 多指用手动捏合验证。
 
-## 鸿蒙（单指/双击/惯性自动，多指手动）
+## 鸿蒙（单指/双击/俯仰自动，多指手动）
 
 前置：DevEco 构建并安装 HAP、`hdc` 可用。
 
 ```bash
-HDC=/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
-OUT=out/ohos && mkdir -p $OUT
-
-# 1) 启动并进入画布页（"进入画布"按钮坐标按设备分辨率换算）
-$HDC shell aa start -a EntryAbility -b com.edwin.glfwmobile
-sleep 2
-$HDC shell uitest uiInput click 605 1398     # 1260x2720 设备上的按钮位置
-sleep 2
-
-# 2) 基线截图
-$HDC shell "snapshot_display -f /data/local/tmp/base.jpeg"
-$HDC file recv /data/local/tmp/base.jpeg $OUT/base.jpeg
-
-# 3) 单指滑动 + 惯性（松手后 hilog 会打印 release / fling-end）
-$HDC shell hilog -r
-$HDC shell uitest uiInput swipe 500 1200 700 1450 500
-$HDC shell hilog -x | grep -E "CanvasGLView: camera"
-
-# 4) 双击复位（连续两次 click，间隔要小于 350ms）
-$HDC shell "uitest uiInput click 630 1500; uitest uiInput click 630 1500"
-
-# 5) 截图对比
-$HDC shell "snapshot_display -f /data/local/tmp/pan.jpeg"
-$HDC file recv /data/local/tmp/pan.jpeg $OUT/pan.jpeg
-python3 -c "import sys; sys.path.insert(0,'.'); from verify import bbox; print(bbox('$OUT/base.jpeg'), bbox('$OUT/pan.jpeg'))"
+cd tools/gesture-verify
+./run_ohos_3d.sh            # 产物在 out/ohos-3d
 ```
 
-# 6) 惯性中间帧：设备端连续截图（比 hdc 往返快），看 bbox 是否逐步移动
-$HDC shell "sh -c 'for i in 1 2 3 4 5 6; do snapshot_display -f /data/local/tmp/z\$i.jpeg; done' & \
-  sleep 0.25; uitest uiInput swipe 350 1000 600 1300 150; wait"
-for i in 1 2 3 4 5 6; do $HDC file recv /data/local/tmp/z$i.jpeg $OUT/fling_$i.jpeg; done
-```
+脚本会自动从 main 页截图里找青色「进入画布」按钮并点击，然后：
+
+- 单指横扫 4 次（`uitest uiInput swipe`，抬手带速度 → 惯性）：断言 yaw 变小、pitch 不变；
+- `uitest uiInput doubleClick` 复位（**注意：`click` 两次间隔会超过 350ms 双击窗口，必须用 `doubleClick`**）；
+- 大幅上下滑到 `pitch=±89°`，覆盖 `+Y/-Y` 两个面；
+- 用 `hilog -x | grep "CanvasGLView: camera3d"` 取相机状态，`verify3d.py ohos` 断言截图投影一致、
+  6 面并集、双击复位、俯仰夹紧。
 
 > 多指：鸿蒙没有可用的多指注入工具（`uitest uiInput` 不支持 pinch，`uinput -P` 的 touchpad
-> 手势到不了应用），捏合需手动双指验证；日志同样是 `CanvasGLView: camera(release)`。
+> 手势到不了应用），捏合需手动双指验证（算法与 Android/H5 同一份，H5/Android 已自动验证）。
 >
 > 惯性排查要点：`OH_NativeVSync` 回调在独立线程，若日志出现
 > `DrawFrame makeCurrent failed eglError=12290`（EGL_BAD_ACCESS），说明 EGLContext 还被别的线程持有，
@@ -104,6 +114,13 @@ for i in 1 2 3 4 5 6; do $HDC file recv /data/local/tmp/z$i.jpeg $OUT/fling_$i.j
 
 ## 其他端
 
-- iOS 模拟器：鼠标拖拽 = 单指；`Option + 拖拽` = 双指捏合；日志过滤 `[CanvasGLView] camera`；
-  模拟器当前被 Skia 只有 device slice 的既有问题阻塞，可用 `xcodebuild -sdk iphoneos` 验证构建；
-- 小程序：微信开发者工具 canvas 区域拖拽 / 模拟器多指；Console 过滤 `[CanvasGLView] camera`。
+- iOS：`xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphoneos build` 通过；
+  模拟器仍被 Skia 只有 device slice 的既有问题阻塞；真机/模拟器上鼠标拖拽 = 单指旋转，
+  `Option + 拖拽` = 双指捏合，日志过滤 `[CanvasGLView] camera3d`；
+- 小程序：微信开发者工具 canvas 区域拖拽 / 模拟器多指；Console 过滤 `[CanvasGLView] camera3d`。
+
+## 历史 2D 验证
+
+`capture_h5.cjs` / `verify.py` / `run_android.sh` 针对「白底 + 300×300 红色正方形」，
+当前画布页已改为 3D 立方体，这些脚本仅作历史参考（页面内容变更后不再适用）。
+C++ 侧的 2D 相机算法仍由 `cppCore/canvasCore/tests/camera_test.cpp` 覆盖。

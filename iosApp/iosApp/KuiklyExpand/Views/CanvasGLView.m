@@ -25,6 +25,9 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     CFTimeInterval _lastFrameTimestamp;
 }
 
+/* 相机快照日志：3D 场景输出 camera3d(yaw/pitch/zoom/pan)，否则输出 camera(scale/offset) */
+- (void)p_logCamera:(NSString *)reason;
+
 /* 对应 Kuikly 侧 attr { clearColor("...") }，兼容旧用法 */
 @property (nonatomic, copy) NSString *css_clearColor;
 
@@ -121,11 +124,7 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     const bool changed = skc_touch(_core, phase, timestamp_ms, ids, xs, ys, count);
 
     if (phase == SKC_TOUCH_END && count == 0) {
-        float scale = 1.0f;
-        float offset_x = 0.0f;
-        float offset_y = 0.0f;
-        skc_get_camera(_core, &scale, &offset_x, &offset_y);
-        NSLog(@"[CanvasGLView] camera scale=%.3f x=%.2f y=%.2f", scale, offset_x, offset_y);
+        [self p_logCamera:@"release"];
     }
 
     [self p_render];
@@ -166,13 +165,32 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     const bool more = skc_advance(_core, dt);
     [self p_render];
     if (!more) {
-        float scale = 1.0f;
-        float offset_x = 0.0f;
-        float offset_y = 0.0f;
-        skc_get_camera(_core, &scale, &offset_x, &offset_y);
-        NSLog(@"[CanvasGLView] camera(fling-end) scale=%.3f x=%.2f y=%.2f", scale, offset_x, offset_y);
+        [self p_logCamera:@"fling-end"];
         [self p_stopDisplayLink];
     }
+}
+
+/** 相机快照：3D 场景打轨道相机（yaw/pitch/zoom/pan），2D 场景保持 scale/offset */
+- (void)p_logCamera:(NSString *)reason {
+    if (_core == NULL) {
+        return;
+    }
+    if (skc_scene_has_3d(_core)) {
+        float yaw = 0.0f;
+        float pitch = 0.0f;
+        float zoom = 1.0f;
+        float pan_x = 0.0f;
+        float pan_y = 0.0f;
+        skc_get_camera3d(_core, &yaw, &pitch, &zoom, &pan_x, &pan_y);
+        NSLog(@"[CanvasGLView] camera3d(%@) yaw=%.2f pitch=%.2f zoom=%.3f panX=%.2f panY=%.2f",
+              reason, yaw, pitch, zoom, pan_x, pan_y);
+        return;
+    }
+    float scale = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    skc_get_camera(_core, &scale, &offset_x, &offset_y);
+    NSLog(@"[CanvasGLView] camera(%@) scale=%.3f x=%.2f y=%.2f", reason, scale, offset_x, offset_y);
 }
 
 #pragma mark - KuiklyRenderViewExportProtocol

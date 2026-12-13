@@ -1,11 +1,11 @@
 #!/bin/sh
-# H5 手势自动化验证：本地静态服务 → CDP 注入 → 截图/日志断言
+# H5 3D 画布自动化验证：本地静态服务 → CDP 注入触摸 → 截图 + 相机断言
 set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOOLS="$ROOT/tools/gesture-verify"
 PORT=${PORT:-8124}
-OUT="$TOOLS/out/h5"
+OUT="$TOOLS/out/h5-3d"
 DIST="$ROOT/h5App/build/distributions"
 
 if [ ! -f "$DIST/index.html" ]; then
@@ -24,7 +24,6 @@ python3 -m http.server "$PORT" --directory "$DIST" >"$TOOLS/out/h5-server.log" 2
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT INT TERM
 
-# 等静态服务起来
 i=0
 while [ $i -lt 50 ]; do
   if curl -sf -o /dev/null "http://127.0.0.1:$PORT/index.html"; then
@@ -35,5 +34,5 @@ while [ $i -lt 50 ]; do
 done
 
 cd "$TOOLS"
-node capture_h5.cjs --url="http://127.0.0.1:$PORT/index.html?page_name=canvas" --out="$OUT"
-python3 verify.py h5 --dir "$OUT"
+node capture_h5_3d.cjs --url="http://127.0.0.1:$PORT/index.html?page_name=canvas" --out="$OUT"
+python3 verify3d.py h5 --dir "$OUT" --dpr 2

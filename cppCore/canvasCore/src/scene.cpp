@@ -98,7 +98,44 @@ struct OpFields {
     float x1 = 0, y1 = 0, x2 = 0, y2 = 0, width = 1;
     bool has_x = false, has_y = false, has_w = false, has_h = false;
     bool has_x1 = false, has_y1 = false, has_x2 = false, has_y2 = false;
+
+    // cube / axes（世界坐标）
+    float z = 0, size = 0, length = 0, negative_length = 0;
+    bool has_z = false, has_size = false, has_length = false, has_negative_length = false;
+    std::vector<Color> colors;
+    std::vector<Color> negative_colors;
+    bool has_colors = false;
+    bool has_negative_colors = false;
 };
+
+/**
+ * 解析颜色数组（`["#F00", ...]`）。
+ * 元素个数与颜色合法性都由调用方按 op 类型进一步校验。
+ */
+bool ParseColorArray(const char *json, const jsmntok_t *tokens, int index,
+                     std::vector<Color> *out) {
+    if (tokens[index].type != JSMN_ARRAY) {
+        return false;
+    }
+    std::vector<Color> parsed;
+    parsed.reserve(static_cast<size_t>(tokens[index].size));
+    int cursor = index + 1;
+    for (int i = 0; i < tokens[index].size; ++i) {
+        const jsmntok_t &value = tokens[cursor];
+        if (value.type != JSMN_STRING) {
+            return false;
+        }
+        const size_t length = static_cast<size_t>(value.end - value.start);
+        Color color = 0;
+        if (!ParseColor(json + value.start, length, &color)) {
+            return false;
+        }
+        parsed.push_back(color);
+        cursor += TokenSpan(tokens, cursor);
+    }
+    *out = std::move(parsed);
+    return true;
+}
 
 void ReadFloat(const char *json, const char *key, const jsmntok_t &key_token,
                const jsmntok_t &value, float *slot, bool *present, OpFields *fields) {
@@ -145,6 +182,25 @@ bool ParseOp(const char *json, const jsmntok_t *tokens, int index, Op *out) {
         ReadFloat(json, "y1", key, value, &fields.y1, &fields.has_y1, &fields);
         ReadFloat(json, "x2", key, value, &fields.x2, &fields.has_x2, &fields);
         ReadFloat(json, "y2", key, value, &fields.y2, &fields.has_y2, &fields);
+        ReadFloat(json, "z", key, value, &fields.z, &fields.has_z, &fields);
+        ReadFloat(json, "size", key, value, &fields.size, &fields.has_size, &fields);
+        ReadFloat(json, "length", key, value, &fields.length, &fields.has_length, &fields);
+        ReadFloat(json, "negativeLength", key, value, &fields.negative_length,
+                  &fields.has_negative_length, &fields);
+        if (TokenEquals(json, key, "colors")) {
+            fields.has_colors = true;
+            if (!ParseColorArray(json, tokens, value_index, &fields.colors)) {
+                fields.ok = false;
+            }
+            return;
+        }
+        if (TokenEquals(json, key, "negativeColors")) {
+            fields.has_negative_colors = true;
+            if (!ParseColorArray(json, tokens, value_index, &fields.negative_colors)) {
+                fields.ok = false;
+            }
+            return;
+        }
         if (TokenEquals(json, key, "width") && !TokenToFloat(json, value, &fields.width)) {
             fields.ok = false;
         }
@@ -170,6 +226,54 @@ bool ParseOp(const char *json, const jsmntok_t *tokens, int index, Op *out) {
         }
         op.type = OpType::kStrokeLine;
         op.line = {fields.x1, fields.y1, fields.x2, fields.y2, fields.width};
+    } else if (fields.name == "cube") {
+        // 立方体：中心 x/y/z（缺省 0）+ size + 6 个面颜色
+        if (!fields.has_size || !fields.has_colors ||
+            static_cast<int>(fields.colors.size()) != kCubeFaceCount) {
+            return false;
+        }
+        if (fields.size <= 0.0f) {
+            return false;
+        }
+        op.type = OpType::kCube;
+        op.cube.x = fields.x;
+        op.cube.y = fields.y;
+        op.cube.z = fields.z;
+        op.cube.size = fields.size;
+        for (int i = 0; i < kCubeFaceCount; ++i) {
+            op.cube.colors[i] = fields.colors[static_cast<size_t>(i)];
+        }
+    } else if (fields.name == "axes") {
+        // 坐标轴：中心 x/y/z（缺省 0）+ 正/负半轴长度 + 3 个正半轴颜色（负半轴可省略）
+        if (!fields.has_length || !fields.has_colors ||
+            static_cast<int>(fields.colors.size()) != kAxisCount) {
+            return false;
+        }
+        if (fields.length <= 0.0f) {
+            return false;
+        }
+        if (fields.has_negative_colors &&
+            static_cast<int>(fields.negative_colors.size()) != kAxisCount) {
+            return false;
+        }
+        if (fields.negative_length < 0.0f) {
+            return false;
+        }
+        op.type = OpType::kAxes;
+        op.axes.x = fields.x;
+        op.axes.y = fields.y;
+        op.axes.z = fields.z;
+        op.axes.length = fields.length;
+        op.axes.negativeLength = fields.negative_length;
+        for (int i = 0; i < kAxisCount; ++i) {
+            op.axes.colors[i] = fields.colors[static_cast<size_t>(i)];
+            if (fields.has_negative_colors) {
+                op.axes.negativeColors[i] = fields.negative_colors[static_cast<size_t>(i)];
+            } else {
+                // 缺省负半轴 = 正半轴 40% alpha
+                op.axes.negativeColors[i] = (op.axes.colors[i] & 0x00FFFFFFu) | 0x66000000u;
+            }
+        }
     } else {
         return false;
     }

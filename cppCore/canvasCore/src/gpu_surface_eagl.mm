@@ -55,7 +55,8 @@ public:
                 int32_t height,
                 const Scene &scene,
                 float dpr,
-                const Camera &camera) override {
+                const Camera &camera,
+                const Camera3D &camera3d) override {
         (void)fbo_id; // EAGL 使用自建 FBO
         if (context_gr_ == nullptr || context_ == nil || width <= 0 || height <= 0) {
             return false;
@@ -87,7 +88,7 @@ public:
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-        Paint(surface_->getCanvas(), scene, dpr, camera);
+        Paint(surface_->getCanvas(), scene, dpr, camera, camera3d, width, height);
         context_gr_->flushAndSubmit(surface_.get());
         return [context_ presentRenderbuffer:GL_RENDERBUFFER];
     }

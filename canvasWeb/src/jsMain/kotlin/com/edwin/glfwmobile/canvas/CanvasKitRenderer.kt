@@ -21,10 +21,12 @@ public class CanvasKitRenderer(
     private var paint: dynamic = null
 
     private var ops: List<WebSceneOp> = emptyList()
-    // 相机（视图变换）：screen = scene * cameraScale + cameraOffset，逻辑像素
+    // 2D 相机（视图变换）：screen = scene * cameraScale + cameraOffset，逻辑像素
     private var cameraScale: Float = 1f
     private var cameraOffsetX: Float = 0f
     private var cameraOffsetY: Float = 0f
+    // 3D 轨道相机：只在场景含 cube / axes 时生效（与原生 canvas_core 的路由一致）
+    private var orbitCamera: OrbitCamera? = null
     private var fallbackColor: Long = DEFAULT_CLEAR_COLOR
     private var backend: String = "auto"
     private var width: Int = 0
@@ -66,6 +68,15 @@ public class CanvasKitRenderer(
 
     /** 当前相机，便于业务/调试读取 */
     fun cameraScale(): Float = cameraScale
+
+    /** 当前场景是否含 3D 图元 */
+    fun sceneHas3D(): Boolean = ops.has3D()
+
+    /** 更新 3D 轨道相机并重绘（3D 图元不用 2D 相机） */
+    fun setOrbitCamera(camera: OrbitCamera) {
+        orbitCamera = camera
+        render()
+    }
 
     /** 后端：raster 走 CPU surface，gpu/auto 优先 WebGL */
     fun setBackend(backend: String) {
@@ -119,6 +130,7 @@ public class CanvasKitRenderer(
 
         val skCanvas = surface.getCanvas()
         val dprScale = dpr()
+        // ---- 2D 通道：dpr + 2D 相机（与原生 painter 的 2D 分支一致） ----
         skCanvas.save()
         skCanvas.scale(dprScale, dprScale)
         // 相机变换与原生 painter 对齐：translate 后再 scale
@@ -140,12 +152,71 @@ public class CanvasKitRenderer(
                     paint.setColor(color(instance, op.color))
                     skCanvas.drawLine(op.x1, op.y1, op.x2, op.y2, paint)
                 }
+
+                // 3D 图元在 2D 通道之后按物理像素绘制
+                is WebSceneOp.Cube, is WebSceneOp.Axes -> Unit
             }
         }
         skCanvas.restore()
+
+        // ---- 3D 通道：投影后直绘（物理像素） ----
+        draw3D(skCanvas, instance, dprScale)
+
         surface.flush()
         firstFrameDrawn = true
         fireReady()
+    }
+
+    /**
+     * 3D 图元：由 [build3DPrimitives] 投影到物理像素后逐个绘制。
+     * 与原生 `painter.cpp` 的 Paint3D 顺序一致：先 quad（填充 + 描边）后 line，
+     * 但列表本身已按深度排序，这里严格按顺序画。
+     */
+    private fun draw3D(skCanvas: dynamic, instance: dynamic, dprScale: Float) {
+        val camera = orbitCamera ?: return
+        if (!ops.has3D()) {
+            return
+        }
+        val pixelWidth = (width * dprScale).toFloat()
+        val pixelHeight = (height * dprScale).toFloat()
+        val primitives = build3DPrimitives(ops, camera, pixelWidth, pixelHeight, dprScale)
+        if (primitives.isEmpty()) {
+            return
+        }
+
+        skCanvas.save()
+        for (item in primitives) {
+            if (item.kind == PrimitiveKind.Quad) {
+                val path = newPath(instance)
+                path.moveTo(item.points[0].x, item.points[0].y)
+                for (index in 1 until item.points.size) {
+                    path.lineTo(item.points[index].x, item.points[index].y)
+                }
+                path.close()
+                paint.setStyle(instance.PaintStyle.Fill)
+                paint.setColor(color(instance, item.fill))
+                skCanvas.drawPath(path, paint)
+                if (item.strokeWidth > 0f) {
+                    paint.setStyle(instance.PaintStyle.Stroke)
+                    paint.setColor(color(instance, item.stroke))
+                    paint.setStrokeWidth(item.strokeWidth)
+                    paint.setStrokeJoin(instance.StrokeJoin.Round)
+                    skCanvas.drawPath(path, paint)
+                }
+                path.delete()
+            } else {
+                paint.setStyle(instance.PaintStyle.Stroke)
+                paint.setStrokeWidth(item.width)
+                paint.setStrokeCap(instance.StrokeCap.Butt)
+                paint.setColor(color(instance, item.stroke))
+                skCanvas.drawLine(
+                    item.points[0].x, item.points[0].y,
+                    item.points[1].x, item.points[1].y,
+                    paint
+                )
+            }
+        }
+        skCanvas.restore()
     }
 
     private fun ensureKit() {
@@ -247,6 +318,8 @@ public class CanvasKitRenderer(
         js("function (options, onLoaded, onFailed) { CanvasKitInit(options).then(function (ck) { onLoaded(ck); }, function (e) { onFailed(e); }); }")
 
     private val newPaint: dynamic = js("function (ck) { return new ck.Paint(); }")
+
+    private val newPath: dynamic = js("function (ck) { return new ck.Path(); }")
 
     private val warnJs: dynamic = js("function (message) { console.warn(message); }")
 

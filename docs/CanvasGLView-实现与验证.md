@@ -24,11 +24,14 @@
 - 后端开关：`CanvasGLView { attr { backend(CanvasBackend.RASTER / GPU / AUTO) } }`，
   默认 AUTO（优先 GPU，失败回退 raster），细节见 9.5
 
-> **注意**：画布页内容已从「整屏纯红」改为「白底 + 居中 300×300 红色正方形」，
-> 并接入单指平移 / 多指缩放 / 双击复位 / 惯性滑动，见 **第十节**。
+> **注意**：画布页内容先是改为「白底 + 居中 300×300 红色正方形」（2D 平移/缩放，见第十节），
+> 现已进一步改为 **3D 立方体（6 面 6 色）+ 世界坐标轴 + 轨道旋转/缩放/平移手势**，见 **第十一节**。
 
 - 契约：`cppCore/canvasCore/include/canvas_core.h`（C ABI）+ `shared/.../canvas/CanvasScene.kt`（scene DSL）
-- 已支持 op：`clear` / `rect` / `line`；坐标统一为逻辑像素，物理像素由 dpr 换算
+- 已支持 op：`clear` / `rect` / `line`（2D，逻辑像素）与 `cube` / `axes`（3D，世界坐标 + 透视投影）；
+  物理像素由 dpr 换算
+- 相机：scene 不含 3D 图元时用 2D 相机（scale/offset），含 `cube`/`axes` 时自动切到 3D 轨道相机
+  （yaw/pitch/zoom/pan），详见第十一节
 - Web 侧 scene 解析在 `canvasWeb/src/jsMain/.../WebScene.kt`，与 `canvasCore/src/scene.cpp` 逐条对齐
 - 小程序不使用 CanvasKit：`WXWebAssembly` + 主包 2MB 限制风险高，先用 Canvas2D 覆盖当前 op 集合
 - 下文 4.1–4.5 描述的是**迁移前**的各端实现，作为历史参考；当前实现在文末「九」
@@ -850,3 +853,167 @@ cd tools/gesture-verify && ./run_android.sh
 | 2 | 平移无边界 | 允许正方形拖出屏幕（第 11 节确认） |
 | 3 | 双击复位无动画 | 直接回到 identity，后续可加过渡 |
 | 4 | Web 端惯性用 16ms 定时器（小程序） | 无稳定 rAF，帧率略低于原生 |
+
+
+---
+
+## 十一、3D 立体画布（立方体 + 世界坐标轴 + 轨道手势）
+
+> 方案与跨端规范：[3D画布与轨道相机方案.md](plan/3D画布与轨道相机方案.md)。
+> 本节记录落地内容与验证结果（2026-12-13）。
+
+### 11.1 内容与协议
+
+画布页 scene 改为：
+
+```json
+{"ops":[
+  {"op":"clear","color":"#FF101418"},
+  {"op":"axes","x":0,"y":0,"z":0,"length":1.75,"negativeLength":1.5,
+   "colors":["#FFFF453A","#FF32D74B","#FF0A84FF"]},
+  {"op":"cube","x":0,"y":0,"z":0,"size":1.2,
+   "colors":["#FFFF6B6B","#FF4D96FF","#FF6BCB77","#FFFFD93D","#FFB983FF","#FFFF9F43"]}
+]}
+```
+
+- `cube`：轴对齐立方体，6 个面顺序固定 `[+X, -X, +Y, -Y, +Z, -Z]`；
+- `axes`：世界坐标轴，`colors` 为 `[+X, +Y, +Z]`，负半轴为同色 40% alpha 虚线；
+- 3D op 用**世界坐标**，由 3D 相机投影；2D op 仍是逻辑像素 + 2D 相机，语义未变。
+
+### 11.2 落地文件
+
+| 层 | 文件 | 说明 |
+| --- | --- | --- |
+| 3D 相机 | `cppCore/canvasCore/src/camera3d.{h,cpp}` | 轨道相机状态 + 单指旋转/双指缩放平移/双击复位/惯性；与 Web 端逐行对齐 |
+| 3D 投影 | `cppCore/canvasCore/src/scene3d.{h,cpp}` | 世界坐标 → 透视投影 → 背面剔除 → 深度排序，输出 quad/line 图元 |
+| 绘制 | `cppCore/canvasCore/src/painter.cpp` | 2D 通道之后按物理像素直绘图元 |
+| C ABI | `include/canvas_core.h` + `canvas_core.cpp` | 新增 `skc_get_camera3d` / `skc_scene_has_3d`；`skc_touch/advance` 按 `scene.has3D()` 路由到 2D 或 3D 相机 |
+| 页面 | `shared/.../canvas/CanvasPage.kt` + `CanvasScene.kt` | scene 改为 3D；DSL 新增 `cube()` / `axes()` |
+| H5 | `canvasWeb/.../OrbitCamera.kt`、`Scene3D.kt`、`CanvasKitRenderer.kt` | 与 C++ 对齐的 Kotlin 实现；CanvasKit Path 填充/描边 |
+| 小程序 | `miniApp/.../CanvasGLView.kt` | 同一份 `Scene3D` 投影 + Canvas2D 路径绘制 |
+| 宿主日志 | Android JNI、iOS `.m`、鸿蒙 `canvas_gl_render.cpp` | 3D 场景打 `camera3d(yaw/pitch/zoom/panX/panY)`，2D 仍打 `camera(scale/x/y)` |
+
+关键点：
+
+- **背面剔除**用「面法线朝向相机」判定，凸立方体下即精确遮挡；垂直正交视角的退化面（投影面积≈0）
+  用 `1e-4` 阈值一起剔除，避免棱上闪细边；
+- 所有图元（6 个面 + 坐标轴段 + 箭头）合并后按相机空间深度**远→近**稳定排序，坐标轴与立方体
+  互相穿插时遮挡正确；
+- 轴每根半轴切 8 段，负半轴隔段绘制成虚线；正半轴末端画箭头；
+- 3D 图元不叠加 2D 相机矩阵，投影直接用物理像素 + dpr 描边宽度，五端像素口径一致。
+
+### 11.3 手势
+
+| 输入 | 行为 |
+| --- | --- |
+| 单指拖动 | 轨道旋转：`yaw -= dx*0.4°`，`pitch += dy*0.4°`（夹紧 `±89°`） |
+| 双指捏合 | `zoom *= spread/lastSpread`（夹紧 `[0.5, 4]`） |
+| 双指整体拖动 | 画布平面平移 `pan += 质心位移`（1:1） |
+| 双击 | 复位到默认视角 `(yaw=35°, pitch=25°, zoom=1, pan=0)` |
+| 单指快速拖后抬手 | 旋转惯性（指数摩擦）；双指同类手势为平移惯性 |
+
+### 11.4 验证结果
+
+**C++ 单测（宿主机，无 Skia/设备）**
+
+```bash
+clang++ -std=c++17 -IcppCore/canvasCore/src \
+    cppCore/canvasCore/tests/camera3d_test.cpp cppCore/canvasCore/src/camera3d.cpp \
+    -o /tmp/camera3d_test && /tmp/camera3d_test
+clang++ -std=c++17 -IcppCore/canvasCore/src \
+    cppCore/canvasCore/tests/scene3d_test.cpp \
+    cppCore/canvasCore/src/scene3d.cpp cppCore/canvasCore/src/camera3d.cpp \
+    -o /tmp/scene3d_test && /tmp/scene3d_test
+```
+
+`camera3d_test: all passed`（G0–G14：旋转/俯仰/夹紧/缩放/平移/抬指重取基准/双击复位/惯性/打断惯性）；
+`scene3d_test: all passed`（P1–P8：背面剔除、6 面可达、投影中心/焦距、zoom/pan、近裁剪、深度排序、
+轴向图元数量、面顶点绕向）；`scene_test`（含 cube/axes 合法与非法用例）与 `camera_test`（2D）同样通过。
+
+**H5（Chrome headless + CDP，430×932 @2，CanvasKit/WebGL）**
+
+```bash
+./gradlew :shared:packLocalJSBundleRelease :h5App:publishLocalJSBundle
+cd tools/gesture-verify && ./run_h5.sh      # 产物在 out/h5-3d
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 初始 | 相机 `(35, 25, 1, 0, 0)`；可见 `+X/+Y/+Z` 三面，质心与规范投影误差 ≤ 1.1 px；三轴可见 |
+| 单指 +150px | `yaw=-25.00`（-60°），pitch/zoom/pan 不变 |
+| 连续 4 次 | `yaw=-205.00`（-240°），可见面按规范切换 |
+| 俯仰 +120px / 大幅拖 | `pitch=73.00`；夹紧 `+89.00` / `-89.00`，`+Y/-Y` 面分别出现 |
+| 双指 100→200 | `zoom=2.000`，面投影面积约 ×4 |
+| 双指平移 | `pan=(80.00, 60.00)` |
+| 双击复位 | 回到 `(35, 25, 1, 0, 0)` |
+| 惯性 | `release yaw=11.00` → `fling-end yaw=-36.33` |
+| 6 面覆盖 | 旋转 + 俯仰截图并集 = `{+X,-X,+Y,-Y,+Z,-Z}` |
+
+结果：`all checks passed`（截图/日志在 `tools/gesture-verify/out/h5-3d/`）。
+
+**Android（emulator-5554，1080×2424 @420dpi，dpr 2.625，GPU 后端）**
+
+```bash
+./gradlew :androidApp:installDebug
+cd tools/gesture-verify && ./run_android_3d.sh   # 产物在 out/android-3d
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 画布视口 | 背景色包围盒 `1080×2361`（底部导航栏除外），面质心与规范投影误差 ≤ 1 px |
+| 单指 150dp ×4 | `yaw=-24.89` → `-204.54` |
+| 竖直 120dp / 大幅拖 | `pitch=73.01`；夹紧 `±89`，`+Y/-Y` 面出现 |
+| 双指 100dp→200dp | `zoom=2.000` |
+| 双指平移 | `pan=(80.00, 59.83)` |
+| 双击复位 | `(35, 25, 1, 0, 0)` |
+| 惯性 | `release yaw=11.08` → `fling-end yaw=-9.37` |
+| 6 面覆盖 | 并集 = 6 个面 |
+
+结果：`all checks passed`（`out/android-3d/`）。
+
+> 设备差异：Android 16 模拟器的 virtio multi-touch 需要额外注入
+> `ABS_MT_TOUCH_MAJOR(48)=20` 与 `ABS_MT_PRESSURE(58)=512`，否则 InputDispatcher 不认按下
+> （旧脚本只发 SLOT/TRACKING_ID/POSITION，表现为手势完全无反应）。
+
+**鸿蒙（真机 <device>，1260×2720，dpr 2.76）**
+
+```bash
+cd tools/gesture-verify && ./run_ohos_3d.sh      # 产物在 out/ohos-3d
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 单指 swipe + 惯性 | `yaw` 从 35 变为 `-32.38`（截图与投影一致，质心误差 ≤ 1.1 px） |
+| 双击复位 | `uitest uiInput doubleClick` → `(35, 25, 1, 0, 0)` |
+| 俯仰 | 大幅上下滑 → `pitch=+89.00/-89.00`，`+Y/-Y` 面出现 |
+| 6 面覆盖 | 并集 = 6 个面 |
+| 双指捏合 | ⚠️ 手动：鸿蒙没有多指注入工具 |
+
+结果：`all checks passed`（`out/ohos-3d/`）。
+
+> 注意：`uitest uiInput click` 两次的间隔会超过 350ms 双击窗口，必须用
+> `uitest uiInput doubleClick` 才能触发复位。
+
+**iOS**
+
+- `xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphoneos build` **通过**
+  （`CanvasGLView.m` 新增 `skc_get_camera3d` / `skc_scene_has_3d` 调用，`camera3d.cpp` / `scene3d.cpp`
+  随 pod 一起编译链接）。
+- 模拟器仍被既有问题阻塞（本地 `libskia.a` 只有 device slice），未做运行时验证；
+  真机可拖拽旋转、`Option+拖拽` 捏合，日志过滤 `[CanvasGLView] camera3d`。
+
+**小程序**
+
+- `./gradlew :shared:packLocalJSBundleDebug :miniApp:jsMiniAppDevelopmentWebpack` 通过；
+- 运行时需微信开发者工具手动验证（Canvas2D 播放器，拖拽旋转 / 双指缩放，日志过滤
+  `[CanvasGLView] camera3d`）。
+
+### 11.5 已知限制
+
+| # | 限制 | 说明 |
+| --- | --- | --- |
+| 1 | 只有轴对齐立方体 | 3D op 目前是 `cube` / `axes`，通用网格未做（投影/排序管线已具备扩展条件） |
+| 2 | 无光照/纹理 | 面是纯色填充 + 深色描边，颜色便于截图取色与跨端比对 |
+| 3 | 坐标轴负半轴是虚线 | 隔段绘制，不做真正的 dash pattern |
+| 4 | 鸿蒙双指需手动 | 无多指注入工具；算法与 Android/H5 同一份，已由两端自动覆盖 |
+| 5 | iOS/小程序未做运行时自动化 | iOS 模拟器被 Skia slice 阻塞；小程序无稳定自动化环境 |

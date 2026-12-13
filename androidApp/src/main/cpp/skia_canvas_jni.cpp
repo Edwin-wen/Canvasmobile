@@ -206,12 +206,24 @@ Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeTouch(JNIEnv *env, jobje
     }
     if (phase == SKC_TOUCH_END && count <= 0) {
         // 手指全部抬起后打一条相机快照：自动化脚本用 logcat 断言手势结果
-        float scale = 1.0f;
-        float offset_x = 0.0f;
-        float offset_y = 0.0f;
-        skc_get_camera(canvas, &scale, &offset_x, &offset_y);
-        __android_log_print(ANDROID_LOG_INFO, kTag, "camera scale=%.3f x=%.2f y=%.2f", scale,
-                            offset_x, offset_y);
+        if (skc_scene_has_3d(canvas)) {
+            float yaw = 0.0f;
+            float pitch = 0.0f;
+            float zoom = 1.0f;
+            float pan_x = 0.0f;
+            float pan_y = 0.0f;
+            skc_get_camera3d(canvas, &yaw, &pitch, &zoom, &pan_x, &pan_y);
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                                "camera3d yaw=%.2f pitch=%.2f zoom=%.3f panX=%.2f panY=%.2f", yaw,
+                                pitch, zoom, pan_x, pan_y);
+        } else {
+            float scale = 1.0f;
+            float offset_x = 0.0f;
+            float offset_y = 0.0f;
+            skc_get_camera(canvas, &scale, &offset_x, &offset_y);
+            __android_log_print(ANDROID_LOG_INFO, kTag, "camera scale=%.3f x=%.2f y=%.2f", scale,
+                                offset_x, offset_y);
+        }
     }
     return changed ? JNI_TRUE : JNI_FALSE;
 }
@@ -254,6 +266,32 @@ Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeGetCamera(JNIEnv *env, j
         env->SetFloatArrayRegion(result, 0, 3, values);
     }
     return result;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeGetCamera3D(JNIEnv *env, jobject thiz,
+                                                                    jlong handle) {
+    (void)thiz;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float zoom = 1.0f;
+    float pan_x = 0.0f;
+    float pan_y = 0.0f;
+    skc_get_camera3d(FromHandle(handle), &yaw, &pitch, &zoom, &pan_x, &pan_y);
+    jfloatArray result = env->NewFloatArray(5);
+    if (result != nullptr) {
+        const jfloat values[5] = {yaw, pitch, zoom, pan_x, pan_y};
+        env->SetFloatArrayRegion(result, 0, 5, values);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_edwin_glfwmobile_expandview_CanvasNative_nativeSceneHas3D(JNIEnv *env, jobject thiz,
+                                                                   jlong handle) {
+    (void)env;
+    (void)thiz;
+    return skc_scene_has_3d(FromHandle(handle)) ? JNI_TRUE : JNI_FALSE;
 }
 
 } // extern "C"

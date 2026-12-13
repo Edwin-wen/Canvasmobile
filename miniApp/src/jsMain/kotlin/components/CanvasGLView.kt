@@ -1,7 +1,11 @@
 package components
 
 import com.edwin.glfwmobile.canvas.CanvasCamera
+import com.edwin.glfwmobile.canvas.OrbitCamera
+import com.edwin.glfwmobile.canvas.PrimitiveKind
 import com.edwin.glfwmobile.canvas.WebSceneOp
+import com.edwin.glfwmobile.canvas.build3DPrimitives
+import com.edwin.glfwmobile.canvas.has3D
 import com.edwin.glfwmobile.canvas.parseWebScene
 import com.edwin.glfwmobile.canvas.parseWebColor
 import com.edwin.glfwmobile.canvas.toCssRgba
@@ -39,8 +43,12 @@ class CanvasGLView : IKuiklyRenderViewExport {
     private var canvasHeight = 0
     private var pixelRatio = 0.0
 
-    /** 相机 + 手势（含惯性、双击复位），与原生 canvas_core / H5 同一套算法 */
+    /** 2D 相机 + 手势（含惯性、双击复位），与原生 canvas_core / H5 同一套算法 */
     private val camera = CanvasCamera()
+
+    /** 3D 轨道相机：scene 含 cube / axes 时接管触摸（路由与 canvas_core 一致） */
+    private val orbitCamera = OrbitCamera()
+    private var sceneHas3D = false
     private var canvasLeft = 0.0
     private var canvasTop = 0.0
     private var animating = false
@@ -136,6 +144,7 @@ class CanvasGLView : IKuiklyRenderViewExport {
             return
         }
         ops = parsed
+        sceneHas3D = parsed.has3D()
         render()
     }
 
@@ -225,13 +234,63 @@ class CanvasGLView : IKuiklyRenderViewExport {
                             context.stroke()
                         }
 
-                        else -> Unit
+                        // clear 走外层分支；3D 图元在 2D 通道之后按物理像素绘制
+                        is WebSceneOp.Clear -> Unit
+                        is WebSceneOp.Cube, is WebSceneOp.Axes -> Unit
                     }
                     context.restore()
                 }
             }
         }
+        draw3D(context, ratio)
         notifyReady()
+    }
+
+    /**
+     * 3D 图元：由 [build3DPrimitives] 投影到物理像素后逐个绘制。
+     * 与原生 `painter.cpp` 的 Paint3D / H5 CanvasKit 的 draw3D 顺序一致。
+     */
+    private fun draw3D(context: dynamic, ratio: Double) {
+        if (!sceneHas3D) {
+            return
+        }
+        val primitives = build3DPrimitives(
+            ops, orbitCamera,
+            (canvasWidth * ratio).toFloat(), (canvasHeight * ratio).toFloat(), ratio.toFloat()
+        )
+        if (primitives.isEmpty()) {
+            return
+        }
+        // 3D 图元已是物理像素坐标，这里撤掉 draw() 开头设置的 dpr 变换
+        context.save()
+        context.setTransform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        for (item in primitives) {
+            if (item.kind == PrimitiveKind.Quad) {
+                context.beginPath()
+                context.moveTo(item.points[0].x, item.points[0].y)
+                for (index in 1 until item.points.size) {
+                    context.lineTo(item.points[index].x, item.points[index].y)
+                }
+                context.closePath()
+                context.fillStyle = item.fill.toCssRgba()
+                context.fill()
+                if (item.strokeWidth > 0f) {
+                    context.strokeStyle = item.stroke.toCssRgba()
+                    context.lineWidth = item.strokeWidth
+                    context.lineJoin = "round"
+                    context.stroke()
+                }
+            } else {
+                context.strokeStyle = item.stroke.toCssRgba()
+                context.lineWidth = item.width
+                context.lineCap = "butt"
+                context.beginPath()
+                context.moveTo(item.points[0].x, item.points[0].y)
+                context.lineTo(item.points[1].x, item.points[1].y)
+                context.stroke()
+            }
+        }
+        context.restore()
     }
 
     // ---------------- 手势 / 惯性 ----------------
@@ -247,6 +306,16 @@ class CanvasGLView : IKuiklyRenderViewExport {
             ids[i] = (touch.id as Number).toInt()
             xs[i] = (touch.x as Number).toFloat() - canvasLeft.toFloat()
             ys[i] = (touch.y as Number).toFloat() - canvasTop.toFloat()
+        }
+        if (sceneHas3D) {
+            orbitCamera.onTouch(phase, nowMs(), ids, xs, ys)
+            draw()
+            if (orbitCamera.isAnimating) {
+                startAnimation()
+            } else if (phase == OrbitCamera.PHASE_END && count == 0) {
+                logCamera3D()
+            }
+            return
         }
         camera.onTouch(phase, nowMs(), ids, xs, ys)
         draw()
@@ -278,6 +347,17 @@ class CanvasGLView : IKuiklyRenderViewExport {
             ((now - lastFrameMs) / 1000.0).coerceIn(0.0, 0.05)
         }
         lastFrameMs = now
+        if (sceneHas3D) {
+            val more3D = orbitCamera.advance(dt.toFloat())
+            draw()
+            if (more3D) {
+                MiniGlobal.setTimeout({ tick() }, FRAME_INTERVAL_MS)
+            } else {
+                animating = false
+                logCamera3D()
+            }
+            return
+        }
         val more = camera.advance(dt.toFloat())
         draw()
         if (more) {
@@ -299,6 +379,13 @@ class CanvasGLView : IKuiklyRenderViewExport {
         logCameraJs(camera.scale, camera.offsetX, camera.offsetY)
     }
 
+    private fun logCamera3D() {
+        logCamera3DJs(
+            orbitCamera.yawDeg, orbitCamera.pitchDeg, orbitCamera.zoom,
+            orbitCamera.panX, orbitCamera.panY
+        )
+    }
+
     private fun nowMs(): Double = js("Date.now()") as Double
 
     /**
@@ -314,6 +401,9 @@ class CanvasGLView : IKuiklyRenderViewExport {
 
     private val logCameraJs: dynamic =
         js("function (s, x, y) { console.log('[CanvasGLView] camera scale=' + s.toFixed(3) + ' x=' + x.toFixed(2) + ' y=' + y.toFixed(2)); }")
+
+    private val logCamera3DJs: dynamic =
+        js("function (yaw, pitch, zoom, px, py) { console.log('[CanvasGLView] camera3d yaw=' + yaw.toFixed(2) + ' pitch=' + pitch.toFixed(2) + ' zoom=' + zoom.toFixed(3) + ' panX=' + px.toFixed(2) + ' panY=' + py.toFixed(2)); }")
 
     private fun applyFallbackColor() {
         fallbackToSolidColor = true

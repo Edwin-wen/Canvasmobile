@@ -2,7 +2,10 @@ package components
 
 import com.edwin.glfwmobile.canvas.CanvasCamera
 import com.edwin.glfwmobile.canvas.CanvasKitRenderer
+import com.edwin.glfwmobile.canvas.OrbitCamera
+import com.edwin.glfwmobile.canvas.has3D
 import com.edwin.glfwmobile.canvas.parseWebColor
+import com.edwin.glfwmobile.canvas.parseWebScene
 import com.tencent.kuikly.core.render.web.export.IKuiklyRenderViewExport
 import com.tencent.kuikly.core.render.web.ktx.Frame
 import com.tencent.kuikly.core.render.web.ktx.KRCssConst
@@ -16,7 +19,10 @@ import org.w3c.dom.HTMLCanvasElement
  *
  * 与 Kuikly 侧 `com.edwin.glfwmobile.canvas.CanvasGLView` 通过 viewName 关联，
  * 组件名必须保持完全一致。绘制逻辑已统一到 scene ops，本类只做属性转发、尺寸同步，
- * 以及把 DOM 触摸事件归一成触点列表喂给 [CanvasCamera]（与原生 canvas_core 同一套算法）。
+ * 以及把 DOM 触摸事件归一成触点列表喂给相机（与原生 canvas_core 同一套算法）。
+ *
+ * 相机按场景内容路由：含 cube / axes 的 3D 场景用 [OrbitCamera]（轨道旋转 + 捏合 + 平移），
+ * 其余场景保持原来的 2D [CanvasCamera]，与 `skc_touch` 在 canvas_core 内的路由一致。
  */
 class CanvasGLView : IKuiklyRenderViewExport {
 
@@ -27,8 +33,12 @@ class CanvasGLView : IKuiklyRenderViewExport {
     private var firstFrameDrawn = false
     private var readyNotified = false
 
-    /** 相机 + 手势（含惯性、双击复位），与原生端 C++ 实现逐行对齐 */
+    /** 2D 相机 + 手势（含惯性、双击复位），与原生端 C++ 实现逐行对齐 */
     private val camera = CanvasCamera()
+
+    /** 3D 轨道相机；仅当 scene 含 3D 图元时接管触摸 */
+    private val orbitCamera = OrbitCamera()
+    private var sceneHas3D = false
     private var animating = false
     private var lastFrameMs = 0.0
 
@@ -47,6 +57,9 @@ class CanvasGLView : IKuiklyRenderViewExport {
 
     private val logCameraJs: dynamic =
         js("function (label, s, x, y) { console.log('[CanvasGLView] camera(' + label + ') scale=' + s.toFixed(3) + ' x=' + x.toFixed(2) + ' y=' + y.toFixed(2)); }")
+
+    private val logCamera3DJs: dynamic =
+        js("function (label, yaw, pitch, zoom, px, py) { console.log('[CanvasGLView] camera3d(' + label + ') yaw=' + yaw.toFixed(2) + ' pitch=' + pitch.toFixed(2) + ' zoom=' + zoom.toFixed(3) + ' panX=' + px.toFixed(2) + ' panY=' + py.toFixed(2)); }")
 
     init {
         renderer.setScene(clearScene(clearColor))
@@ -77,12 +90,15 @@ class CanvasGLView : IKuiklyRenderViewExport {
                 clearColor = propValue.unsafeCast<String>()
                 if (parseWebColor(clearColor) != null) {
                     renderer.setScene(clearScene(clearColor))
+                    updateSceneRouting(clearScene(clearColor))
                 }
                 true
             }
 
             SCENE -> {
-                renderer.setScene(propValue.unsafeCast<String>())
+                val json = propValue.unsafeCast<String>()
+                renderer.setScene(json)
+                updateSceneRouting(json)
                 true
             }
 
@@ -137,6 +153,18 @@ class CanvasGLView : IKuiklyRenderViewExport {
             xs[i] = (touch.clientX as Number).toFloat() - rect.left.toFloat()
             ys[i] = (touch.clientY as Number).toFloat() - rect.top.toFloat()
         }
+        if (sceneHas3D) {
+            orbitCamera.onTouch(phase, nowMs(), ids, xs, ys)
+            renderer.setOrbitCamera(orbitCamera)
+            if (phase == OrbitCamera.PHASE_END && count == 0) {
+                // release：手指全部抬起时的相机快照（惯性开始前）
+                logCamera3D("release")
+            }
+            if (orbitCamera.isAnimating) {
+                startAnimation()
+            }
+            return
+        }
         camera.onTouch(phase, nowMs(), ids, xs, ys)
         renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
         if (phase == CanvasCamera.PHASE_END && count == 0) {
@@ -146,6 +174,25 @@ class CanvasGLView : IKuiklyRenderViewExport {
         if (camera.isAnimating) {
             startAnimation()
         }
+    }
+
+    /** 按 scene 内容切换手势路由（与 canvas_core 的 scene.has3D() 一致） */
+    private fun updateSceneRouting(json: String) {
+        val parsed = parseWebScene(json) ?: return
+        val has3D = parsed.has3D()
+        if (has3D != sceneHas3D) {
+            // 2D / 3D 相机互不干扰：切换场景时把对方复位，避免沿用上一次的手势状态
+            if (has3D) {
+                camera.reset()
+                renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+                renderer.setOrbitCamera(orbitCamera)
+            } else {
+                orbitCamera.reset()
+                renderer.setOrbitCamera(orbitCamera)
+                renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+            }
+        }
+        sceneHas3D = has3D
     }
 
     private fun startAnimation() {
@@ -169,6 +216,17 @@ class CanvasGLView : IKuiklyRenderViewExport {
             ((now - lastFrameMs) / 1000.0).coerceIn(0.0, 0.05)
         }
         lastFrameMs = now
+        if (sceneHas3D) {
+            val more = orbitCamera.advance(dt.toFloat())
+            renderer.setOrbitCamera(orbitCamera)
+            if (more) {
+                requestFrame({ tick() })
+            } else {
+                animating = false
+                logCamera3D("fling-end")
+            }
+            return
+        }
         val more = camera.advance(dt.toFloat())
         renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
         if (more) {
@@ -177,6 +235,13 @@ class CanvasGLView : IKuiklyRenderViewExport {
             animating = false
             logCamera("fling-end")
         }
+    }
+
+    private fun logCamera3D(label: String) {
+        logCamera3DJs(
+            label, orbitCamera.yawDeg, orbitCamera.pitchDeg, orbitCamera.zoom,
+            orbitCamera.panX, orbitCamera.panY
+        )
     }
 
     private fun logCamera(label: String) {

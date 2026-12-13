@@ -22,7 +22,9 @@ static napi_value Init(napi_env env, napi_value exports)
         {"setCanvasBackend", nullptr, NapiSetCanvasBackend, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setCanvasTouch", nullptr, NapiSetCanvasTouch, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"advanceCanvas", nullptr, NapiAdvanceCanvas, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"isCanvasAnimating", nullptr, NapiIsCanvasAnimating, nullptr, nullptr, nullptr, napi_default, nullptr}
+        {"isCanvasAnimating", nullptr, NapiIsCanvasAnimating, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"isCanvasScene3D", nullptr, NapiIsCanvasScene3D, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getCanvasOrbitCamera", nullptr, NapiGetCanvasOrbitCamera, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 
