@@ -13,6 +13,8 @@
 | `run_h5.sh` | H5 全自动：静态服务 → 抓证据 → 断言 |
 | `run_android_3d.sh` | Android：sendevent 注入 MT-B（需 adb root）→ 截图 + logcat 断言 |
 | `run_ohos_3d.sh` | 鸿蒙真机：`uitest uiInput` 单指旋转 / 双击复位 / 俯仰 → 截图 + hilog 断言 |
+| `run_ios_3d.sh` | iOS 真机：XCUITest 注入真实触摸 → XCTAttachment 截图 + App 内相机日志 → 投影断言 |
+| `make_ios_scenarios.py` | 把 iOS 的截图 + 相机日志整理成 `scenarios.json`，并校验手势序列完整 |
 | `capture_h5.cjs` / `verify.py` / `run_android.sh` | **历史** 2D 正方形验证（当前页面已改为 3D，跑不通属预期） |
 | `out/` | 运行产物（截图 / 日志），不入库 |
 
@@ -112,11 +114,38 @@ cd tools/gesture-verify
 > `DrawFrame makeCurrent failed eglError=12290`（EGL_BAD_ACCESS），说明 EGLContext 还被别的线程持有，
 > 中间帧会被丢弃（现象为只有首尾帧）。
 
+## iOS（真机，XCUITest 自动）
+
+前置：
+
+- iPhone 已连接并**解锁亮屏**、开发者模式开启、Xcode 自动签名可用（team `<team-id>`）；
+- 工程内含 UI 测试 target `iosAppUITests` 与 scheme `Canvas3DUITests`；
+- python3 + Pillow + numpy。
+
+```bash
+cd tools/gesture-verify
+./run_ios_3d.sh            # 产物在 out/ios-3d
+```
+
+流程与判定：
+
+1. `xcodebuild test` 跑 `Canvas3DUITests/testOrbitCube`：
+   点「进入画布」→ 单指 150pt ×4 → 双击复位 → 竖直 120pt → 大幅上下拖到 ±89° → 双击复位 → 双指捏合；
+2. App 在 `CANVAS_CAMERA_LOG=1` 时把每次相机快照写到 `Documents/canvas_camera3d.log`，
+   测试结束用 `devicectl device copy` 从 App 容器拉取；
+3. `xcresulttool export attachments` 导出截图，`make_ios_scenarios.py` 按相机日志生成 `scenarios.json`；
+4. `verify3d.py ios` 断言 yaw -25/-85/-145/-205、pitch 73/±89、双击复位、zoom>1.5、
+   6 面并集，以及截图面质心与规范投影一致。
+
+> 真机 XCUITest 注意：
+> - 连续合成手势之间要留间隔（每次截图后 `wait(1~1.5s)`），否则下一次拖动可能只送达 DOWN；
+> - 偶发仍会丢手势 → 脚本校验相机日志序列，不完整自动重跑（最多 5 次）；
+> - `pinch(withScale:2)` 实际合成倍率约 3.7x，iOS 只断言「放大且 ≤ 4x」；
+> - 模拟器仍被 Skia 只有 device slice 的既有问题阻塞，本脚本面向真机。
+
 ## 其他端
 
-- iOS：`xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphoneos build` 通过；
-  模拟器仍被 Skia 只有 device slice 的既有问题阻塞；真机/模拟器上鼠标拖拽 = 单指旋转，
-  `Option + 拖拽` = 双指捏合，日志过滤 `[CanvasGLView] camera3d`；
+- iOS 构建：`xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphoneos build` 通过；
 - 小程序：微信开发者工具 canvas 区域拖拽 / 模拟器多指；Console 过滤 `[CanvasGLView] camera3d`。
 
 ## 历史 2D 验证

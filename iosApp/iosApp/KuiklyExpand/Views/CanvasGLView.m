@@ -8,6 +8,40 @@
 /* 默认清屏颜色：不透明红色（与 Android / Web 保持一致） */
 static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
 
+/*
+ * 真机自动化验证用的相机状态文件。
+ * UI 测试通过 launchEnvironment 设置 CANVAS_CAMERA_LOG=1 时，每次相机快照追加一行
+ * 到 Documents/canvas_camera3d.log，测试结束用 devicectl 从 App 容器拉取。
+ * 不设置环境变量时完全不落盘，正常使用无副作用。
+ */
+static BOOL KRCanvasCameraLogEnabled(void) {
+    return getenv("CANVAS_CAMERA_LOG") != NULL;
+}
+
+static NSString *KRCanvasCameraLogPath(void) {
+    NSArray<NSString *> *paths =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return paths.count > 0 ? [paths[0] stringByAppendingPathComponent:@"canvas_camera3d.log"] : nil;
+}
+
+static void KRCanvasAppendCameraLog(float yaw, float pitch, float zoom, float panX, float panY) {
+    if (!KRCanvasCameraLogEnabled()) {
+        return;
+    }
+    NSString *path = KRCanvasCameraLogPath();
+    if (path.length == 0) {
+        return;
+    }
+    NSString *line = [NSString stringWithFormat:@"%.4f %.4f %.4f %.4f %.4f\n", yaw, pitch,
+                                                zoom, panX, panY];
+    FILE *file = fopen(path.UTF8String, "a");
+    if (file == NULL) {
+        return;
+    }
+    fputs(line.UTF8String, file);
+    fclose(file);
+}
+
 @interface CanvasGLView () {
     skc_canvas *_core;      // C++ 绘制核心（与 Android / 鸿蒙同一份实现）
     uint8_t *_pixels;       // raster：RGBA8888 光栅缓冲
@@ -49,6 +83,11 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
+        if (KRCanvasCameraLogEnabled()) {
+            [@"" writeToFile:KRCanvasCameraLogPath() atomically:YES
+                    encoding:NSUTF8StringEncoding
+                       error:nil];
+        }
         _core = skc_create();
         // 多指手势的前提：必须允许一个视图同时接收多个触摸
         self.multipleTouchEnabled = YES;
@@ -121,14 +160,16 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
     }
 
     const int64_t timestamp_ms = (int64_t)(event.timestamp * 1000.0);
-    const bool changed = skc_touch(_core, phase, timestamp_ms, ids, xs, ys, count);
+    skc_touch(_core, phase, timestamp_ms, ids, xs, ys, count);
 
     if (phase == SKC_TOUCH_END && count == 0) {
         [self p_logCamera:@"release"];
     }
 
     [self p_render];
-    if (changed || skc_is_animating(_core)) {
+    // 只有惯性动画才需要逐帧驱动；普通 MOVE 每帧已由 p_render 重绘，
+    // 频繁启停 display link 会在每个 MOVE 后打一条伪 fling-end 日志。
+    if (skc_is_animating(_core)) {
         [self p_startDisplayLinkIfNeeded];
     }
 }
@@ -184,6 +225,7 @@ static const uint32_t kKRCanvasDefaultArgb = 0xFFFF0000u;
         skc_get_camera3d(_core, &yaw, &pitch, &zoom, &pan_x, &pan_y);
         NSLog(@"[CanvasGLView] camera3d(%@) yaw=%.2f pitch=%.2f zoom=%.3f panX=%.2f panY=%.2f",
               reason, yaw, pitch, zoom, pan_x, pan_y);
+        KRCanvasAppendCameraLog(yaw, pitch, zoom, pan_x, pan_y);
         return;
     }
     float scale = 1.0f;

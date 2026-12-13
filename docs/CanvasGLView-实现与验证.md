@@ -994,13 +994,44 @@ cd tools/gesture-verify && ./run_ohos_3d.sh      # 产物在 out/ohos-3d
 > 注意：`uitest uiInput click` 两次的间隔会超过 350ms 双击窗口，必须用
 > `uitest uiInput doubleClick` 才能触发复位。
 
-**iOS**
+**iOS（真机 iPhone 15，iOS 18.3.1，1178×2556 @3）**
 
-- `xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphoneos build` **通过**
-  （`CanvasGLView.m` 新增 `skc_get_camera3d` / `skc_scene_has_3d` 调用，`camera3d.cpp` / `scene3d.cpp`
-  随 pod 一起编译链接）。
-- 模拟器仍被既有问题阻塞（本地 `libskia.a` 只有 device slice），未做运行时验证；
-  真机可拖拽旋转、`Option+拖拽` 捏合，日志过滤 `[CanvasGLView] camera3d`。
+真机没有 CLI 触摸注入，验证通过新增的 **XCUITest UI 测试 target** 完成：
+
+- `iosApp/iosAppUITests/Canvas3DUITests.swift` + scheme `Canvas3DUITests`
+  （`xcodeproj` Ruby 脚本生成 target，随工程入库）；
+- 测试注入真实触摸：点「进入画布」→ 单指 150pt ×4 → 双击 → 竖直 120pt → 大幅上下拖 → 双击 → 双指捏合；
+- 每个关键状态 `XCTAttachment` 截图，测试结束 `xcresulttool export attachments` 导出；
+- App 在 `CANVAS_CAMERA_LOG=1`（测试通过 `launchEnvironment` 注入）时把相机快照写到
+  `Documents/canvas_camera3d.log`，用 `devicectl device copy` 从 App 容器拉取，
+  作为「截图 ↔ 相机状态」的配对证据（不依赖会丢行的 idevicesyslog）。
+
+```bash
+cd tools/gesture-verify && ./run_ios_3d.sh   # 产物在 out/ios-3d
+```
+
+| 用例 | 结果 |
+| --- | --- |
+| 进入画布（Kuikly 按钮） | 截图 1178×2556；画布全屏，背景色 bbox = 整屏 |
+| 单指 150pt ×4 | `yaw = -25.00 / -85.00 / -145.00 / -205.00`，pitch/zoom/pan 不变 |
+| 双击复位 | `(35, 25, 1, 0, 0)` |
+| 竖直 120pt / 大幅拖 | `pitch=73.00`；夹紧 `+89.00 / -89.00` |
+| 双指捏合 | `zoom=3.703`（XCUITest `pinch(withScale:2)` 的实际合成倍率，未越界） |
+| 6 面覆盖 | 并集 = `{+X,-X,+Y,-Y,+Z,-Z}` |
+| 截图投影 | 面质心与规范投影误差 ≤ 1.3 px（zoom-in 因立方体超出屏幕只做背景检查） |
+
+结果：`all checks passed`（`out/ios-3d/`）。
+
+> 真机 XCUITest 的坑：
+> 1. 连续合成手势之间不留间隔时，下一次拖动可能只送达 DOWN（相机不动）→ 每次截图后 `wait(1~1.5s)`；
+> 2. 偶发仍会丢手势 → `run_ios_3d.sh` 校验相机日志的 yaw/pitch 序列，不完整就重跑测试（最多 5 次）；
+> 3. `uitest` 的 `pinch(withScale:)` 实际倍率与参数不一致，iOS 只断言「放大且 ≤ 4x」。
+>
+> 顺带修了一个 iOS 真机问题：原实现每次 `touchesMoved` 都会因为 `changed=true` 启动
+> `CADisplayLink`，下一帧 `skc_advance` 返回 false 又停下，导致每个 MOVE 后都打一条伪
+> `fling-end`。现在只有 `skc_is_animating` 为真才驱动 display link。
+>
+> 模拟器仍被既有问题阻塞（本地 `libskia.a` 只有 device slice），本机验证使用真机。
 
 **小程序**
 
