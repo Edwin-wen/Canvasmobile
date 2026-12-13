@@ -818,7 +818,7 @@ cd tools/gesture-verify && ./run_android.sh
   （`ld: building for 'iOS-simulator', but linking in object file ... built for 'iOS'`），与本次改动无关。
 - 触摸/惯性验证需真机或补 simulator 的 Skia 产物；模拟器上可用「鼠标拖拽 / Option+拖拽」手动验证。
 
-**鸿蒙（真机 <device>，1260×2720，dpr 2.76）**
+**鸿蒙（真机，1260×2720，dpr 2.76）**
 
 - `hvigorw ... assembleHap` 通过（原生 `DispatchTouchEvent` + `OH_NativeVSync` 编译链接）。
 - 触摸注入：`hdc shell uitest uiInput swipe/click`，日志：`hdc shell hilog -x | grep CanvasGLView`。
@@ -975,7 +975,7 @@ cd tools/gesture-verify && ./run_android_3d.sh   # 产物在 out/android-3d
 > `ABS_MT_TOUCH_MAJOR(48)=20` 与 `ABS_MT_PRESSURE(58)=512`，否则 InputDispatcher 不认按下
 > （旧脚本只发 SLOT/TRACKING_ID/POSITION，表现为手势完全无反应）。
 
-**鸿蒙（真机 <device>，1260×2720，dpr 2.76）**
+**鸿蒙（真机，1260×2720，dpr 2.76）**
 
 ```bash
 cd tools/gesture-verify && ./run_ohos_3d.sh      # 产物在 out/ohos-3d
@@ -1007,7 +1007,8 @@ cd tools/gesture-verify && ./run_ohos_3d.sh      # 产物在 out/ohos-3d
   作为「截图 ↔ 相机状态」的配对证据（不依赖会丢行的 idevicesyslog）。
 
 ```bash
-cd tools/gesture-verify && ./run_ios_3d.sh   # 产物在 out/ios-3d
+cd tools/gesture-verify
+IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh   # 产物在 out/ios-3d
 ```
 
 | 用例 | 结果 |

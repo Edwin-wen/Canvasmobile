@@ -1,0 +1,262 @@
+# Canvamobile
+
+跨平台 **3D 画布**示例：一份 Skia 绘制核心 + 一份 scene 协议，跑在 **Android / iOS / 鸿蒙 / H5 / 微信小程序** 五端。
+当前画布内容是「六面六色立方体 + 世界坐标轴」，支持单指轨道旋转、双指缩放/平移、双击复位和惯性。
+
+![3D canvas](docs/assets/canvas-3d.png)
+
+## 特性
+
+- **五端同一份 scene JSON**：`clear` / `rect` / `line`（2D）+ `cube` / `axes`（3D，世界坐标）。
+- **3D 投影在核心里完成**：透视投影、背面剔除、深度排序，输出屏幕空间 quad/line；五端播放器只负责画多边形/线段。
+- **手势**：单指拖动 = 轨道旋转（yaw/pitch，夹紧 ±89°）；双指捏合 = 缩放（0.5~4）；双指拖动 = 平移；双击复位；松手惯性。
+- **2D 兼容**：scene 不含 3D 图元时仍走原来的 2D 相机（平移/缩放/双击/惯性），行为未变。
+- **真机自动化验证**：H5 用 CDP 注入触摸，Android 用 `sendevent`，鸿蒙用 `uitest`，iOS 用 XCUITest；截图与相机状态逐帧比对。
+
+## 平台与绘制后端
+
+| 端 | 宿主实现 | 绘制 | 验证 |
+| --- | --- | --- | --- |
+| Android | `GLSurfaceView` / `View` + JNI | raster / GPU（Ganesh GL） | 模拟器自动（`run_android_3d.sh`） |
+| iOS | `CanvasGLView.m` + Metal/EAGL | raster / GPU（Ganesh Metal） | 真机自动（XCUITest，`run_ios_3d.sh`） |
+| 鸿蒙 | `XComponent` + EGL/GLES3 + NAPI | raster / GPU | 真机自动（`run_ohos_3d.sh`，双指手动） |
+| H5 | `<canvas>` + CanvasKit（WASM） | WebGL / 软件 surface | 浏览器自动（`run_h5.sh`） |
+| 微信小程序 | `<canvas type="2d">` + Canvas2D | Canvas2D（不支持 Skia GPU） | 构建 + 开发者工具手动 |
+
+## 架构
+
+```
+                    shared/（Kuikly commonMain）
+        ┌─────────────────────────────────────────────┐
+        │ CanvasPage / CanvasScene / CanvasGLView      │
+        │ 只声明「画什么」：clear/rect/line/cube/axes    │
+        └───────────────────┬─────────────────────────┘
+                            │ scene JSON（跨端唯一协议）
+        ┌───────────────────┴─────────────────────────┐
+        │                                             │
+  原生三端（Android/iOS/鸿蒙）                  Web 两端（H5/小程序）
+  cppCore/canvasCore（C++/Skia）               canvasWeb（Kotlin/JS）
+  camera.cpp / camera3d.cpp / scene3d.cpp      CanvasCamera.kt / OrbitCamera.kt / Scene3D.kt
+  painter.cpp（Skia 绘制）                      CanvasKitRenderer（H5）/ Canvas2D（小程序）
+        └─────────────────────────────────────────────┘
+```
+
+- `cppCore/canvasCore`：唯一 C ABI（`canvas_core.h`），Android/iOS/鸿蒙共用同一份 Skia 实现。
+- `canvasWeb`：H5 与小程序共用的 scene 解析、3D 投影和相机；H5 用 CanvasKit，小程序用 Canvas2D。
+- 相机/手势算法只有一份规范、两份实现（C++ / Kotlin），规范见 [3D 画布方案](docs/plan/3D画布与轨道相机方案.md)。
+
+## 目录
+
+```
+.
+├── androidApp/                 Android 宿主 + JNI
+├── iosApp/                     iOS 宿主 + XCUITest（Canvas3DUITests）
+├── ohosApp/                    鸿蒙宿主 + NAPI/EGL
+├── h5App/                      H5 宿主（CanvasKit）
+├── miniApp/                    微信小程序宿主（Canvas2D）
+├── shared/                     Kuikly 共享业务层（页面 + scene DSL）
+├── canvasWeb/                  Web 端 scene 解析 / 投影 / 相机
+├── cppCore/canvasCore/         C++ 绘制核心（scene/camera/painter/3D）
+│   └── tests/                  宿主侧单测（不依赖 Skia/设备）
+├── tools/gesture-verify/       H5/Android/鸿蒙/iOS 手势与截图验证脚本
+├── vcpkg/                      Skia 依赖清单与构建脚本（产物不入库）
+├── scripts/                    打包/签名辅助脚本
+├── docs/                       方案、验证记录、安全说明
+└── .github/workflows/          GitHub Actions（打包 + 密钥扫描）
+```
+
+## 环境要求
+
+| 工具 | 版本/说明 |
+| --- | --- |
+| JDK | 17+（本机验证用 21） |
+| Android SDK / NDK | compileSdk 34；NDK `27.1.12297006`；CMake `3.22.1` |
+| Xcode | 16+（本项目在 Xcode 26.6 上验证）；CocoaPods |
+| DevEco Studio | HarmonyOS SDK（`5.0.0(12)`），用于鸿蒙构建/签名 |
+| Node.js | 18+（Kotlin/JS、验证脚本） |
+| Python 3 | 验证脚本需要 Pillow / numpy |
+| Skia | 由 `vcpkg/scripts/build.sh` 本机构建，产物不入库（见下） |
+
+### Skia 静态库（必须先准备）
+
+仓库不包含 Skia 二进制（约 1~2 GB/端，`.gitignore` 已排除）。首次构建前：
+
+```bash
+vcpkg/scripts/bootstrap.sh            # 可选：把 vcpkg 钉到固定提交（否则复用 ~/ENV/vcpkg）
+vcpkg/scripts/build.sh android        # -> vcpkg/installed/android/arm64-android
+vcpkg/scripts/build.sh ios            # -> vcpkg/installed/ios/arm64-ios
+vcpkg/scripts/build.sh ohos           # -> vcpkg/installed/ohos/arm64-ohos
+vcpkg/scripts/build.sh wasm           # -> vcpkg/installed/wasm/canvaskit（H5/小程序）
+```
+
+产物布局为 `include/skia` + `lib/*.a`，`canvas_core` 的 CMake 只需要 `-DSKIA_DIR=<该目录>`。
+
+## 快速开始（H5，最快）
+
+```bash
+# 1) CanvasKit + 业务 JS
+vcpkg/scripts/build.sh wasm
+./gradlew :shared:packLocalJSBundleRelease :h5App:publishLocalJSBundle
+
+# 2) 静态服务
+python3 -m http.server 8080 --directory h5App/build/distributions
+
+# 3) 浏览器打开（进入画布页）
+open "http://127.0.0.1:8080/index.html?page_name=canvas"
+```
+
+也可以直接从 App 首页点「进入画布」。
+
+## 构建
+
+### Android
+
+```bash
+./gradlew :androidApp:assembleDebug
+# APK: androidApp/build/outputs/apk/debug/androidApp-debug.apk
+./gradlew :androidApp:installDebug
+```
+
+Skia 路径默认 `vcpkg/installed/android/arm64-android`，可用 `-Pskia.android.dir=...` 覆盖。
+
+### iOS
+
+```bash
+# 生成 shared pod + 安装 Pods（首次或 shared 变更后）
+./gradlew :shared:podInstall
+open iosApp/iosApp.xcworkspace
+# 真机：Xcode → Signing & Capabilities 选择你的 Team（仓库不提交 DEVELOPMENT_TEAM）
+```
+
+命令行构建（设备 SDK，未签名）：
+
+```bash
+xcodebuild -workspace iosApp/iosApp.xcworkspace -scheme iosApp \
+  -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+```
+
+### 鸿蒙
+
+用 DevEco Studio 打开 `ohosApp`，在 **Project Structure → Signing Configs** 里本地配置签名
+（仓库不提交签名材料），然后运行 `entry`。
+
+命令行（不安装）：
+
+```bash
+./scripts/ohos-build-hap.sh
+# HAP: ohosApp/entry/build/default/outputs/default/entry-default-unsigned.hap
+```
+
+需要签名的 HAP 时，用 GitHub Secrets / 本地环境变量调用 `./scripts/ohos-sign-hap.sh`（见下文）。
+
+### 微信小程序
+
+```bash
+./gradlew :shared:packLocalJSBundleDebug :miniApp:jsMiniAppDevelopmentWebpack
+# 微信开发者工具打开 miniApp/dist
+```
+
+## 验证
+
+### C++ 单测（不需要 Skia/设备）
+
+```bash
+clang++ -std=c++17 -IcppCore/canvasCore/src \
+  cppCore/canvasCore/tests/camera3d_test.cpp cppCore/canvasCore/src/camera3d.cpp \
+  -o /tmp/camera3d_test && /tmp/camera3d_test
+
+clang++ -std=c++17 -IcppCore/canvasCore/src \
+  cppCore/canvasCore/tests/scene3d_test.cpp \
+  cppCore/canvasCore/src/scene3d.cpp cppCore/canvasCore/src/camera3d.cpp \
+  -o /tmp/scene3d_test && /tmp/scene3d_test
+
+clang++ -std=c++17 -IcppCore/canvasCore/src -IcppCore/canvasCore/third_party \
+  cppCore/canvasCore/tests/scene_test.cpp cppCore/canvasCore/src/scene.cpp \
+  -o /tmp/scene_test && /tmp/scene_test
+```
+
+### 端到端手势/截图
+
+```bash
+# H5（CDP 注入触摸）
+cd tools/gesture-verify && npm install && ./run_h5.sh
+
+# Android 模拟器（adb root + sendevent MT-B）
+./run_android_3d.sh
+
+# 鸿蒙真机（uitest；双指需手动）
+./run_ohos_3d.sh
+
+# iOS 真机（XCUITest）
+IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh
+```
+
+每个脚本都会产出截图 + 相机状态，并用 `verify3d.py` **独立复算投影**后断言可见面质心、
+旋转/缩放/俯仰/复位/惯性等行为。详细结果见 [CanvasGLView-实现与验证.md](docs/CanvasGLView-实现与验证.md)。
+
+## GitHub Actions 打包
+
+| workflow | 产物 | runner |
+| --- | --- | --- |
+| `build-packages.yml` | `Canvamobile-android-debug.apk`、`Canvamobile-ios-unsigned.ipa` | GitHub 托管（ubuntu / macOS） |
+| `build-packages.yml` 的 `ohos` job | `Canvamobile-ohos-signed.hap` 或 unsigned HAP | **self-hosted**（需 DevEco，label `self-hosted, macOS, ohos`；变量 `OHOS_RUNNER=true` 时执行） |
+| `secret-scan.yml` | gitleaks 扫描（工作区 + 历史告警） | GitHub 托管 |
+
+### 为什么需要先上传 Skia bundle
+
+GitHub 托管的 runner 没有仓库里的 Skia 静态库，也无法在限时内从源码构建三端 Skia。仓库提供的
+`scripts/package-skia-bundles.sh` 会把本机产物打成压缩包：
+
+```bash
+./scripts/package-skia-bundles.sh
+# dist/skia/skia-android-arm64.tar.gz
+# dist/skia/skia-ios-arm64.tar.gz
+# dist/skia/skia-ohos-arm64.tar.gz
+```
+
+把 `skia-android-arm64.tar.gz` / `skia-ios-arm64.tar.gz` 上传到 GitHub Release（例如 tag `skia-libs-v1`），
+然后在仓库 **Settings → Variables** 设置：
+
+```
+SKIA_RELEASE_TAG = skia-libs-v1
+```
+
+之后在 Actions 里手动触发 `build-packages`（或推送 `v*` tag）即可。
+
+### 侧载说明
+
+- **Android**：APK 用 CI 的 debug keystore 签名，可直接 `adb install` 或侧载。
+- **iOS**：IPA 是**未签名**的；用 AltStore / Sideloadly 等工具以你的 Apple ID 重签后安装
+  （免费账号 7 天有效期）。若需要固定证书签名，可在 workflow 里用 secrets 注入证书/描述文件后自行 `codesign`。
+- **鸿蒙**：HAP 必须用与 bundle name/设备匹配的 profile 签名才能安装。`ohos` job 支持以下 secrets：
+  `OHOS_P12_BASE64`、`OHOS_CERT_BASE64`、`OHOS_PROFILE_BASE64`、`OHOS_STORE_PASSWORD`、
+  `OHOS_KEY_PASSWORD`、`OHOS_KEY_ALIAS`（默认 `debugKey`）；不配置则只产出 unsigned HAP。
+  self-hosted runner 需安装 DevEco Studio 并登录，`ohpm`/`hvigorw` 可用；在仓库 Variables 里设置
+  `OHOS_RUNNER=true` 才会调度该 job。
+
+## 安全
+
+- 仓库**不提交**任何签名证书、密钥、密码、描述文件或 `DEVELOPMENT_TEAM`；`.gitignore` 与
+  `secret-scan.yml` 会拦截常见泄漏。
+- iOS 团队、鸿蒙签名均在本地 Xcode / DevEco 或 CI Secrets 中配置。
+- **历史提醒**：本仓库的旧提交里曾包含鸿蒙签名配置（本地证书路径 + 加密后的 store/key 密码）
+  和个人设备标识；当前工作区已清理，但如果你已经把这些提交推到公开仓库，**请立即轮换签名材料**
+  并按 [docs/SECURITY.md](docs/SECURITY.md) 处理历史（改写历史 / 私有化 / 重新建库）。
+- 本地扫描：
+
+  ```bash
+  ./scripts/scan-secrets.sh          # 工作区
+  ./scripts/scan-secrets.sh history  # git 历史（gitleaks）
+  ```
+
+## 文档
+
+- [3D 画布与轨道相机方案](docs/plan/3D画布与轨道相机方案.md)（协议、投影、手势、验证）
+- [CanvasGLView 实现与验证](docs/CanvasGLView-实现与验证.md)（五端接入、踩坑、真机数据）
+- [手势接入与相机变换方案（2D）](docs/plan/手势接入与相机变换方案.md)
+- [安全说明](docs/SECURITY.md)
+
+## License
+
+[MIT](LICENSE)

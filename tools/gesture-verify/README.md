@@ -118,13 +118,15 @@ cd tools/gesture-verify
 
 前置：
 
-- iPhone 已连接并**解锁亮屏**、开发者模式开启、Xcode 自动签名可用（team `<team-id>`）；
+- iPhone 已连接并**解锁亮屏**、开发者模式开启、Xcode 自动签名可用（team 在 Xcode 里本地选择，不要提交到仓库）；
 - 工程内含 UI 测试 target `iosAppUITests` 与 scheme `Canvas3DUITests`；
 - python3 + Pillow + numpy。
 
 ```bash
 cd tools/gesture-verify
-./run_ios_3d.sh            # 产物在 out/ios-3d
+# 仓库不提交 DEVELOPMENT_TEAM；真机测试时通过环境变量传入
+IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh
+# 产物在 out/ios-3d
 ```
 
 流程与判定：

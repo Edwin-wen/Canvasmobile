@@ -142,7 +142,7 @@ ports/skia：target_os="linux"
 CMake 只认一个目录：
 
 ```cmake
--DSKIA_DIR=<home>/github/glfwmobile/vcpkg/installed/android/arm64-android
+-DSKIA_DIR=<repo>/vcpkg/installed/android/arm64-android
 ```
 
 Android 也可以继续用 Gradle 属性覆盖：

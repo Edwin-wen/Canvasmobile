@@ -55,8 +55,8 @@ miniApp/dist/project.private.config.json
 .cursor-observation/
 
 ## C++ 三方库 / Skia 产物（vcpkg）
-/vcpkg/installed/
-/vcpkg/tool/
+/vcpkg/installed
+/vcpkg/tool
 /vcpkg/buildtrees/
 /vcpkg/packages/
 /vcpkg/downloads/
@@ -70,3 +70,28 @@ miniApp/dist/project.private.config.json
 
 ## 手势验证产物（截图/日志，不入库）
 tools/gesture-verify/out/
+
+
+## 签名 / 密钥 / 本地环境：绝不入库
+*.p12
+*.p7b
+*.cer
+*.mobileprovision
+*.jks
+*.keystore
+*.pem
+*.key
+.env
+.env.*
+**/signing-config.json5
+**/signing.properties
+
+## 打包产物
+/dist/
+*.ipa
+*.apk
+*.hap
+*.xcresult
+
+## GitHub Actions / 本地扫描产物
+.secrets.baseline

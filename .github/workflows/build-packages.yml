@@ -1,0 +1,198 @@
+name: build-packages
+
+# 构建可侧载的安装包：
+# - Android：debug 签名 APK（可直接安装）
+# - iOS：未签名 IPA（AltStore / Sideloadly 等工具会用你的 Apple ID 重签）
+# - 鸿蒙 HAP：同一个 workflow 的 ohos job，需要装有 DevEco 的 self-hosted runner；
+#   仓库变量 OHOS_RUNNER=true 时才执行
+#
+# 前置：Skia 静态库不在仓库里。先在本地执行 scripts/package-skia-bundles.sh，
+# 把 dist/skia/*.tar.gz 上传到 GitHub Release，然后设置仓库变量
+#   SKIA_RELEASE_TAG = <release tag>
+# 或在手动触发时填写 skia_release_tag。
+
+on:
+  workflow_dispatch:
+    inputs:
+      skia_release_tag:
+        description: "包含 skia-android-arm64.tar.gz / skia-ios-arm64.tar.gz 的 Release tag"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.1.12297006" "cmake;3.22.1" >/dev/null
+
+      - name: Write local.properties
+        run: echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
+
+      - name: Download Skia (Android arm64)
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.skia_release_tag || vars.SKIA_RELEASE_TAG }}"
+          if [ -z "$TAG" ]; then
+            echo "::error::未配置 SKIA_RELEASE_TAG。先上传 Skia bundles（scripts/package-skia-bundles.sh + Release），再设置仓库变量。"
+            exit 1
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/skia-android-arm64.tar.gz"
+          mkdir -p vcpkg/installed/android/arm64-android
+          curl -fsSL "$URL" | tar -xz -C vcpkg/installed/android/arm64-android
+          test -f vcpkg/installed/android/arm64-android/lib/libskia.a
+
+      - name: Build debug APK
+        run: |
+          ./gradlew :androidApp:assembleDebug \
+            -Pskia.android.dir="$PWD/vcpkg/installed/android/arm64-android" \
+            --no-daemon
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          APK=$(find androidApp/build/outputs/apk/debug -name '*.apk' | head -1)
+          cp "$APK" dist/Canvamobile-android-debug.apk
+          ls -lh dist/Canvamobile-android-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Canvamobile-android-apk
+          path: dist/Canvamobile-android-debug.apk
+          if-no-files-found: error
+
+  ios:
+    name: iOS unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure CocoaPods
+        run: |
+          pod --version || (sudo gem install cocoapods --no-document && pod --version)
+
+      - name: Download Skia (iOS arm64)
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.skia_release_tag || vars.SKIA_RELEASE_TAG }}"
+          if [ -z "$TAG" ]; then
+            echo "::error::未配置 SKIA_RELEASE_TAG。先上传 Skia bundles（scripts/package-skia-bundles.sh + Release），再设置仓库变量。"
+            exit 1
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/skia-ios-arm64.tar.gz"
+          mkdir -p vcpkg/installed/ios/arm64-ios
+          curl -fsSL "$URL" | tar -xz -C vcpkg/installed/ios/arm64-ios
+          test -f vcpkg/installed/ios/arm64-ios/lib/libskia.a
+
+      - name: Generate pods
+        run: ./gradlew :shared:podInstall --no-daemon
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -workspace iosApp/iosApp.xcworkspace \
+            -scheme iosApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find iosApp/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::未找到 iosApp.app"
+            exit 1
+          fi
+          mkdir -p dist
+          ./scripts/ios-package-ipa.sh "$APP" dist/Canvamobile-ios-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Canvamobile-ios-ipa
+          path: dist/Canvamobile-ios-unsigned.ipa
+          if-no-files-found: error
+
+  ohos:
+    name: HarmonyOS HAP
+    # 需要装有 DevEco 的 self-hosted runner（labels: self-hosted, macOS, ohos）；
+    # 仓库变量 OHOS_RUNNER=true 时才执行，否则跳过，避免排队等待不存在的 runner。
+    if: vars.OHOS_RUNNER == 'true'
+    runs-on: [self-hosted, macOS, ohos]
+    timeout-minutes: 60
+    env:
+      OHOS_P12_BASE64: ${{ secrets.OHOS_P12_BASE64 }}
+      OHOS_CERT_BASE64: ${{ secrets.OHOS_CERT_BASE64 }}
+      OHOS_PROFILE_BASE64: ${{ secrets.OHOS_PROFILE_BASE64 }}
+      OHOS_STORE_PASSWORD: ${{ secrets.OHOS_STORE_PASSWORD }}
+      OHOS_KEY_PASSWORD: ${{ secrets.OHOS_KEY_PASSWORD }}
+      OHOS_KEY_ALIAS: ${{ secrets.OHOS_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build unsigned HAP
+        run: |
+          mkdir -p dist
+          OHOS_HAP_OUT="$PWD/dist/Canvamobile-ohos-unsigned.hap" ./scripts/ohos-build-hap.sh
+
+      - name: Decode signing material
+        if: env.OHOS_P12_BASE64 != ''
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/ohos-signing"
+          mkdir -p "$DIR"
+          printf '%s' "$OHOS_P12_BASE64" | base64 --decode > "$DIR/app.p12"
+          printf '%s' "$OHOS_CERT_BASE64" | base64 --decode > "$DIR/app.cer"
+          printf '%s' "$OHOS_PROFILE_BASE64" | base64 --decode > "$DIR/app.p7b"
+          echo "OHOS_KEYSTORE=$DIR/app.p12" >> "$GITHUB_ENV"
+          echo "OHOS_APP_CERT=$DIR/app.cer" >> "$GITHUB_ENV"
+          echo "OHOS_PROFILE=$DIR/app.p7b" >> "$GITHUB_ENV"
+          echo "OHOS_KEYSTORE_PWD=$OHOS_STORE_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Sign HAP
+        if: env.OHOS_P12_BASE64 != ''
+        env:
+          OHOS_KEY_ALIAS: ${{ secrets.OHOS_KEY_ALIAS || 'debugKey' }}
+          OHOS_KEY_PWD: ${{ secrets.OHOS_KEY_PASSWORD }}
+          OHOS_HAP_IN: ${{ github.workspace }}/dist/Canvamobile-ohos-unsigned.hap
+          OHOS_HAP_OUT: ${{ github.workspace }}/dist/Canvamobile-ohos-signed.hap
+        run: ./scripts/ohos-sign-hap.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Canvamobile-ohos-hap
+          path: |
+            dist/Canvamobile-ohos-signed.hap
+            dist/Canvamobile-ohos-unsigned.hap
+          if-no-files-found: error

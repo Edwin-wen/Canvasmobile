@@ -1,0 +1,44 @@
+# gitleaks 配置：默认规则 + 华为鸿蒙签名字段 + 本仓库的忽略目录。
+title = "Canvamobile secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "huawei-ohos-signing-password"
+description = "HarmonyOS signing store/key password"
+regex = '''(?i)(storePassword|keyPassword)[^,}\n]{0,40}?["'][0-9A-Fa-f]{20,}["']'''
+tags = ["secret", "harmonyos"]
+
+[[rules]]
+id = "huawei-ohos-signing-path"
+description = "HarmonyOS signing material path under a user home"
+regex = '''/Users/[^/\s"']+/\.ohos/config/[^"']+\.(cer|p7b|p12)'''
+tags = ["secret", "harmonyos"]
+
+[allowlist]
+description = "构建产物/本地依赖不参与扫描"
+paths = [
+  '''vcpkg/installed/''',
+  '''vcpkg/buildtrees/''',
+  '''vcpkg/packages/''',
+  '''vcpkg/downloads/''',
+  '''ohosApp/.hvigor/''',
+  '''ohosApp/entry/build/''',
+  '''ohosApp/entry/.cxx/''',
+  '''ohosApp/oh_modules/''',
+  '''ohosApp/entry/oh_modules/''',
+  '''iosApp/Build/''',
+  '''iosApp/Pods/''',
+  '''Pods/''',
+  '''node_modules/''',
+  '''shared/build/''',
+  '''androidApp/build/''',
+  '''h5App/build/''',
+  '''miniApp/build/''',
+  '''canvasWeb/build/''',
+  '''tools/gesture-verify/out/''',
+  '''dist/''',
+  '''.gradle/''',
+  '''.kotlin/''',
+]

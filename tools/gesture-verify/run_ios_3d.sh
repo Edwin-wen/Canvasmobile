@@ -35,8 +35,13 @@ ATTEMPT=1
 while [ "$ATTEMPT" -le 5 ]; do
   echo "== iOS UI test attempt $ATTEMPT"
   rm -rf "$RESULT" "$OUT/attachments" "$CAMERA_LOG" "$OUT"/[0-9][0-9]-*.png "$OUT/scenarios.json"
+  TEAM_SETTING=""
+  if [ -n "${IOS_DEVELOPMENT_TEAM:-}" ]; then
+    TEAM_SETTING="DEVELOPMENT_TEAM=$IOS_DEVELOPMENT_TEAM"
+  fi
+  # shellcheck disable=SC2086
   if ! xcodebuild test -workspace iosApp/iosApp.xcworkspace -scheme Canvas3DUITests \
-      -destination "id=$DEVICE" -allowProvisioningUpdates \
+      -destination "id=$DEVICE" -allowProvisioningUpdates $TEAM_SETTING \
       -only-testing:iosAppUITests/Canvas3DUITests/testOrbitCube \
       -resultBundlePath "$RESULT" >"$OUT/xcodebuild.log" 2>&1; then
     ATTEMPT=$((ATTEMPT + 1))
