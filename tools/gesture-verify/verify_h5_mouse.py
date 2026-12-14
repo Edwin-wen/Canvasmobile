@@ -93,6 +93,17 @@ def main():
         f"zoom={zoom_min['zoom']:.3f}",
     )
 
+    reset = camera("mouse_double_click_reset")
+    check(
+        abs(reset["yaw"] - 35.0) <= 1.0
+        and abs(reset["pitch"] - 25.0) <= 1.0
+        and abs(reset["zoom"] - 1.0) <= 0.05
+        and abs(reset["panX"]) <= 1.0
+        and abs(reset["panY"]) <= 1.0,
+        "mouse: double click resets camera to default",
+        f"{reset}",
+    )
+
     failed = [item for item in checks if not item[0]]
     if failed:
         print(f"\n{len(failed)} check(s) failed")

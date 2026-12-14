@@ -155,6 +155,21 @@ async function mouseWheel(client, x, y, deltaY) {
   await sleep(300);
   record('mouse_wheel_zoom_min');
 
+  // 7) 鼠标双击复位：相机回到默认视角
+  const click = async (x, y) => {
+    await client.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1,
+    });
+    await client.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1,
+    });
+  };
+  await click(215, 620);
+  await sleep(80);
+  await click(215, 620);
+  await sleep(400);
+  record('mouse_double_click_reset');
+
   fs.writeFileSync(path.join(OUT, 'camera.log'), logLines.join('\n') + '\n');
   fs.writeFileSync(path.join(OUT, 'mouse.json'), JSON.stringify(steps, null, 2) + '\n');
   console.log(JSON.stringify({ out: OUT, steps }, null, 2));
