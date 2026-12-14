@@ -90,6 +90,18 @@
 | Python 3 | 验证脚本需要 Pillow / numpy |
 | Skia | 由 `vcpkg/scripts/build.sh` 本机构建，产物不入库（见下） |
 
+### JDK / DevEco 兼容说明
+
+DevEco Studio 自带 **JBR 25**，而本项目固定的 Gradle **8.11.1** 最高只支持 Java 23，
+直接用 DevEco 的 JBR 跑 Gradle 会报 `What went wrong: 25.0.2`。仓库里的 `gradlew` 已加兼容逻辑：
+
+- 当前 Java ≥ 24 时自动切换到本机 JDK 17/21/23（macOS 通过 `/usr/libexec/java_home` 查找，
+  也会扫描 `~/.jdks`、`/Library/Java/JavaVirtualMachines`、Homebrew OpenJDK 等常见路径）；
+- 也可以用 `CANVAS_GRADLE_JAVA_HOME=/path/to/jdk-17` 显式指定；
+- 如果机器上只有 JDK 25，会给出明确错误，请先安装 JDK 17 或 21。
+
+> Windows 的 `gradlew.bat` 未加这段逻辑；Windows 构建请确保 `JAVA_HOME` 指向 JDK 17~23。
+
 ### Skia 静态库（必须先准备）
 
 仓库不包含 Skia 二进制（约 1~2 GB/端，`.gitignore` 已排除）。首次构建前：

@@ -142,6 +142,62 @@ location of your Java installation."
     fi
 fi
 
+# DevEco Studio 自带 JBR 25，而本项目固定的 Gradle 8.11.1 最高只支持 Java 23，
+# 直接用它跑 Gradle 会得到晦涩的 "What went wrong: 25.0.2"。
+# 这里检测当前 Java，过新时自动切换到本机可用的 JDK 17/21/23。
+# 可通过 CANVAS_GRADLE_JAVA_HOME 显式指定（例如 CI / 没有标准安装路径的机器）。
+java_major_version() {
+    "$1" -version 2>&1 | awk -F'"' '/version/ { split($2, v, "."); if (v[1] == "1") print v[2]; else print v[1]; exit }'
+}
+
+if [ -n "${CANVAS_GRADLE_JAVA_HOME:-}" ] && [ -x "$CANVAS_GRADLE_JAVA_HOME/bin/java" ]; then
+    JAVA_HOME="$CANVAS_GRADLE_JAVA_HOME"
+    JAVACMD="$JAVA_HOME/bin/java"
+fi
+
+if [ -x "$JAVACMD" ]; then
+    canvas_java_major=$(java_major_version "$JAVACMD")
+    case "$canvas_java_major" in
+        ''|*[!0-9]*) canvas_java_major=0 ;;
+    esac
+    if [ "$canvas_java_major" -ge 24 ]; then
+        canvas_java_home=""
+        if [ -x /usr/libexec/java_home ]; then
+            for canvas_version in 17 21 23 22 20 19 18 16 15 14 13 12 11; do
+                candidate=$(/usr/libexec/java_home -v "$canvas_version" 2>/dev/null || true)
+                if [ -n "$candidate" ] && [ -x "$candidate/bin/java" ]; then
+                    canvas_java_home="$candidate"
+                    break
+                fi
+            done
+        fi
+        if [ -z "$canvas_java_home" ]; then
+            for candidate in "$HOME/.jdks"/* "$HOME/ENV/jdk17/Contents/Home" \
+                "$HOME/ENV/jdk-17.jdk/Contents/Home" \
+                /Library/Java/JavaVirtualMachines/*/Contents/Home \
+                /opt/homebrew/opt/openjdk@21 /opt/homebrew/opt/openjdk@17 \
+                /usr/lib/jvm/*; do
+                if [ -x "$candidate/bin/java" ]; then
+                    major=$(java_major_version "$candidate/bin/java")
+                    case "$major" in ''|*[!0-9]*) continue ;; esac
+                    if [ "$major" -ge 11 ] && [ "$major" -le 23 ]; then
+                        canvas_java_home="$candidate"
+                        break
+                    fi
+                fi
+            done
+        fi
+        if [ -n "$canvas_java_home" ]; then
+            JAVA_HOME="$canvas_java_home"
+            JAVACMD="$JAVA_HOME/bin/java"
+            echo "Gradle 8.11 supports up to Java 23; detected Java ${canvas_java_major}, switching to $JAVA_HOME"
+        else
+            die "当前 Java 版本为 $canvas_java_major，Gradle 8.11 支持的最高版本是 23。
+请安装 JDK 17/21，或设置 CANVAS_GRADLE_JAVA_HOME 指向兼容的 JDK。"
+        fi
+    fi
+fi
+
 # Increase the maximum file descriptors if we can.
 if ! "$cygwin" && ! "$darwin" && ! "$nonstop" ; then
     case $MAX_FD in #(

@@ -417,6 +417,11 @@ Metal 失败路径（设备创建失败、`nextDrawable` 拿不到）均保持**
 
 ### 6.3 鸿蒙
 
+> **DevEco JBR 25 兼容**：DevEco Studio 自带 JBR 25，而 Gradle 8.11.1 最高支持 Java 23，
+> 直接用 IDE 的 JBR 会在 Kuikly 插件的 Gradle 步骤报 `What went wrong: 25.0.2`。
+> `gradlew` 已内置自动切换（到 JDK 17/21/23，或 `CANVAS_GRADLE_JAVA_HOME`），
+> 重新构建即可；如果本机没有 17~23 的 JDK，先安装一个。
+
 仓库已提供一键脚本 `ohosApp/runOhosApp.sh`（ohpm install → hvigorw assembleHap → hdc 安装/启动），
 也可以直接用 DevEco Studio 打开 `ohosApp`，选 entry 模块编译运行到模拟器/真机。
 

@@ -95,3 +95,7 @@ tools/gesture-verify/out/
 
 ## GitHub Actions / 本地扫描产物
 .secrets.baseline
+
+## DevEco 自动签名产物（含密钥，绝不入库）
+ohosApp/.sign/
+**/.sign/
