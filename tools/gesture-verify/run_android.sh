@@ -6,8 +6,9 @@ set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOOLS="$ROOT/tools/gesture-verify"
 OUT="$TOOLS/out/android"
-PKG=com.edwin.glfwmobile
-ACT=$PKG/.KuiklyRenderActivity
+PKG=com.edwin.canvasmobile
+# applicationId 已改为 com.edwin.canvasmobile；Activity 类仍在原 Kotlin 包下
+ACT=$PKG/com.edwin.glfwmobile.KuiklyRenderActivity
 SE_DEV=/dev/input/event1
 ABS_X_MAX=32767
 ABS_Y_MAX=32767

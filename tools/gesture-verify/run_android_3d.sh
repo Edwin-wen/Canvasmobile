@@ -8,8 +8,9 @@ set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOOLS="$ROOT/tools/gesture-verify"
 OUT="$TOOLS/out/android-3d"
-PKG=com.edwin.glfwmobile
-ACT=$PKG/.KuiklyRenderActivity
+PKG=com.edwin.canvasmobile
+# applicationId 已改为 com.edwin.canvasmobile；Activity 类仍在原 Kotlin 包下
+ACT=$PKG/com.edwin.glfwmobile.KuiklyRenderActivity
 SE_DEV=/dev/input/event1
 ABS_X_MAX=32767
 ABS_Y_MAX=32767
@@ -76,11 +77,9 @@ se() { echo "se $1 $2 $3"; }
 ROTATE_SCRIPT=/data/local/tmp/gesture3d_rotate.sh
 PINCH_SCRIPT=/data/local/tmp/gesture3d_pinch.sh
 PAN_SCRIPT=/data/local/tmp/gesture3d_pan.sh
-FLING_SCRIPT=/data/local/tmp/gesture3d_fling.sh
 LOCAL_ROTATE="$OUT/rotate.sh"
 LOCAL_PINCH="$OUT/pinch.sh"
 LOCAL_PAN="$OUT/pan.sh"
-LOCAL_FLING="$OUT/fling.sh"
 
 # 单指水平 / 竖直拖：dx、dy 为画布逻辑像素（=dp），抬手前停 250ms 避免惯性
 make_rotate_script() {
@@ -230,34 +229,6 @@ make_pan_script() {
   } >"$FILE"
 }
 
-# 快速短拖（不暂停，松手触发惯性）+60dp
-make_fling_script() {
-  FILE=$1
-  DX=$(dp 60)
-  {
-    echo "#!/system/bin/sh"
-    echo "se() { sendevent $SE_DEV \$1 \$2 \$3; }"
-    se 3 47 0
-    se 3 57 100
-    se 3 48 20
-    se 3 58 512
-    se 3 53 "$(ax $CX)"
-    se 3 54 "$(ay $CY)"
-    se 0 0 0
-    i=1
-    while [ $i -le 3 ]; do
-      se 3 47 0
-      se 3 53 "$(ax $((CX + DX * i / 3)))"
-      se 3 54 "$(ay $CY)"
-      se 0 0 0
-      i=$((i + 1))
-    done
-    se 3 47 0
-    se 3 57 -1
-    se 0 0 0
-  } >"$FILE"
-}
-
 # 截图 + 记录当前 camera3d（每个手势前清空 logcat，避免串行）
 record() {
   NAME=$1
@@ -323,13 +294,10 @@ adb push "$LOCAL_PAN" "$PAN_SCRIPT" >/dev/null
 adb shell sh "$PAN_SCRIPT"
 record pan.png pan
 
-# 6) 复位后快速短拖（惯性）：拍 release 与 900ms 后的结束帧
-adb shell "input tap $CX $CY; sleep 0.1; input tap $CX $CY"
-sleep 0.6
+# 6) 快速横扫（惯性）：拍 release 与 900ms 后的结束帧
 adb logcat -c
-make_fling_script "$LOCAL_FLING"
-adb push "$LOCAL_FLING" "$FLING_SCRIPT" >/dev/null
-adb shell sh "$FLING_SCRIPT"
+# input swipe 500px/100ms：与手工验证一致，能稳定触发惯性
+adb shell input swipe "$CX" "$CY" "$((CX + 500))" "$CY" 100
 sleep 0.1
 adb exec-out screencap -p >"$OUT/fling_release.png"
 CAM=$(adb logcat -d -b main | grep "camera3d" | tail -1)

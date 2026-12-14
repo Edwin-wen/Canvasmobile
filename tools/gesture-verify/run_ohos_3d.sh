@@ -10,7 +10,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOOLS="$ROOT/tools/gesture-verify"
 OUT="$TOOLS/out/ohos-3d"
 HDC=${HDC:-/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc}
-PKG=com.edwin.glfwmobile
+PKG=com.edwin.canvasmobile
 
 mkdir -p "$OUT"
 rm -f "$OUT/scenarios.txt" "$OUT/scenarios.json" "$OUT/camera.log"

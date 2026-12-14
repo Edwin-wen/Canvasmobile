@@ -23,6 +23,19 @@
 | H5 | `<canvas>` + CanvasKit（WASM） | WebGL / 软件 surface | 浏览器自动（`run_h5.sh`） |
 | 微信小程序 | `<canvas type="2d">` + Canvas2D | Canvas2D（不支持 Skia GPU） | 构建 + 开发者工具手动 |
 
+## 应用标识
+
+| 平台 | 应用 ID | 说明 |
+| --- | --- | --- |
+| Android | `com.edwin.canvasmobile` | `applicationId`；Activity 类仍在原 Kotlin 包 `com.edwin.glfwmobile.KuiklyRenderActivity`，`namespace` 未改 |
+| iOS | `com.edwin.canvasmobile` | UI 测试 runner：`com.edwin.canvasmobile.uitests` |
+| HarmonyOS | `com.edwin.canvasmobile` | `AppScope/app.json5` 的 `bundleName`；签名 profile 需按新 bundleName 重新生成 |
+| H5 / 小程序 | 无 bundle id | 通过页面名 / 组件名关联 |
+
+> Android 只改了 `applicationId`，没有大规模重命名 Kotlin/Java 包（`namespace` 仍是
+> `com.edwin.glfwmobile`），避免动 JNI 符号和共享层 import。启动 Activity 的命令要写全类名：
+> `adb shell am start -n com.edwin.canvasmobile/com.edwin.glfwmobile.KuiklyRenderActivity`。
+
 ## 架构
 
 ```

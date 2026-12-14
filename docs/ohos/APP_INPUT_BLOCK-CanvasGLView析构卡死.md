@@ -1,3 +1,6 @@
+> 说明：本文记录的是当时的现象，日志里的 `com.edwin.glfwmobile` 是历史 bundleName；
+> 当前应用标识已改为 `com.edwin.canvasmobile`（代码包名仍为 `com.edwin.glfwmobile`）。
+
 # 鸿蒙 APP_INPUT_BLOCK：CanvasGLView 销毁时卡死 GL 驱动
 
 > 现象：鸿蒙真机（HUAWEI Mate 60 Pro / HarmonyOS 7.0.0）页面切换时应用卡住约 8 秒，

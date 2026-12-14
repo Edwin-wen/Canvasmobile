@@ -14,7 +14,7 @@ OUT="$TOOLS/out/ios-3d"
 DEVICE=${1:-${IOS_DEVICE_ID:-}}
 RESULT=/tmp/ios3d.xcresult
 CAMERA_LOG=/tmp/ios_camera3d.log
-APP_ID=orgIdentifier.iosApp
+APP_ID=com.edwin.canvasmobile
 
 mkdir -p "$OUT"
 rm -rf "$RESULT" "$OUT"/*.png "$CAMERA_LOG"
