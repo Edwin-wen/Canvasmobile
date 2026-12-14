@@ -242,7 +242,8 @@ SKIA_RELEASE_TAG = skia-libs-v1
 - iOS 团队、鸿蒙签名均在本地 Xcode / DevEco 或 CI Secrets 中配置。
 - **历史提醒**：旧仓库 `Edwin-wen/Canvamobile` 的历史里曾包含鸿蒙签名配置（证书路径 + 加密后的
   store/key 密码）、个人设备标识和作者邮箱。当前仓库已用 `git filter-repo` 清理历史并迁移到
-  `Edwin-wen/Canvasmobile`；旧仓库仍需删除/私有化，且**旧签名材料必须轮换**。详见
+  `Edwin-wen/Canvasmobile`；旧仓库 `Edwin-wen/Canvamobile` 已删除（2026-12-14 检查 404），
+但**旧签名材料仍必须轮换**（可能已被缓存/fork）。详见
   [docs/SECURITY.md](docs/SECURITY.md)。
 - 本地扫描：
 

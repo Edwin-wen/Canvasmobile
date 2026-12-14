@@ -46,7 +46,8 @@
 
 1. **轮换旧签名材料**：旧仓库公开期间这些值可能已被读取；请重新生成 HarmonyOS 调试密钥/证书/profile
    并更换密码。旧密码即使只是 DevEco 加密值，也按已泄露处理。
-2. **删除或私有化旧仓库** `Edwin-wen/Canvamobile`：它的历史仍然包含旧值，新仓库无法替它清理。
+2. **旧仓库已删除**：`Edwin-wen/Canvamobile` 在 2026-12-14 检查返回 HTTP 404；
+   如果还有 fork、缓存或本地镜像，仍需按泄露处理（旧签名材料一律轮换）。
 3. 在新仓库开启 **Secret scanning / Push protection**，并保持 `secret-scan.yml` 常开。
 4. 如果需要把作者信息改回可关联的 GitHub noreply，请使用带账号 ID 的格式
    `<id>+Edwin-wen@users.noreply.github.com`（本次为去掉个人邮箱使用了不带 ID 的形式）。
