@@ -194,12 +194,15 @@ jobs:
         timeout-minutes: 60
         run: |
           # 仓库已提交 iosApp / Canvas3DUITests 两个 shared scheme（xcshareddata 默认被忽略，需 -f 强加）
+          # 显式把产物放到仓库内，否则默认落在每个 runner 唯一的 DerivedData 里，
+          # 后续打包步骤找不到 .app（本地有 iosApp/Build 是因为工程里有 SYMROOT 配置）。
           xcodebuild \
             -workspace iosApp/iosApp.xcworkspace \
             -scheme iosApp \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -208,7 +211,10 @@ jobs:
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
-          APP=$(find iosApp/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          # -derivedDataPath build/DerivedData → build/DerivedData/Build/Products/Release-iphoneos
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos \
+                iosApp/Build/Products/Release-iphoneos \
+                -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
           [ -n "$APP" ] || { echo "::error::未找到 iosApp.app"; exit 1; }
           mkdir -p dist
           ./scripts/ios-package-ipa.sh "$APP" dist/Canvamobile-ios-unsigned.ipa

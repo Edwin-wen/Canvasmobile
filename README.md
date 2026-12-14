@@ -248,6 +248,16 @@ IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh
 | `ohos` | `Canvamobile-ohos-signed.hap` 或 unsigned HAP | **self-hosted**（需 DevEco，label `self-hosted, macOS, ohos`；变量 `OHOS_RUNNER=true` 时执行） |
 | `secret-scan.yml` | gitleaks 扫描（工作区 + 历史告警） | GitHub 托管 |
 
+### 常见 CI 失败与处理
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `ld.lld: error: ._libskia.a:1: unknown directive` | macOS 打包时写入 AppleDouble `._*` 文件，被 `file(GLOB lib/*.a)` 收进链接参数 | `package-skia-bundles.sh` 已加 `COPYFILE_DISABLE=1 --no-xattrs --exclude '._*'`；**旧资产需要重新打包上传** |
+| `Received status code 429 from server: Too Many Requests` | Maven Central 限流 | `buildSrc/settings.gradle.kts` + 根 settings 都配了腾讯云镜像；workflow 内置 60s 后重试一次 |
+| `iosApp does not contain a scheme named "iosApp"` | scheme 只在 `xcuserdata`（被 `.gitignore` 忽略） | 仓库已强加 `iosApp.xcodeproj/xcshareddata/xcschemes/iosApp.xcscheme` |
+| `Failed to find package 'tools'`（Android SDK 步骤） | `android-actions/setup-android@v3` 安装已下线的包 | 已改用 runner 预装 SDK + 直接调 `sdkmanager` |
+| `find: iosApp/Build/Products: No such file` | CI 没有本地 `SYMROOT`，产物落在 DerivedData | workflow 已加 `-derivedDataPath build/DerivedData` 并兼容两处路径 |
+
 ### 为什么需要先上传 Skia bundle
 
 GitHub 托管的 runner 没有仓库里的 Skia 静态库，也无法在限时内从源码构建三端 Skia。仓库提供的
