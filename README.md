@@ -281,6 +281,14 @@ SKIA_RELEASE_TAG = skia-libs-v1
 之后在 Actions 里手动触发 `build-packages`（或推送 `v*` tag）即可。四端产物都会作为
 workflow artifact 产出；Skia/CanvasKit 下载有 `actions/cache` 缓存，重复构建不必重新拉取。
 
+> ⚠️ **打包 Skia 时必须排除 macOS 的 AppleDouble 文件**（`._*`）。否则 `file(GLOB lib/*.a)`
+> 会把 `._libskia.a` 当成静态库，Linux 上直接 `ld.lld: unknown directive`。
+> `scripts/package-skia-bundles.sh` 已处理（`COPYFILE_DISABLE=1 --no-xattrs --exclude '._*'`
+> 并在打包后校验）；**旧的 Release 资产如果是在修复前上传的，需要重新上传**。
+
+构建状态（2026-12-14，`skia-libs-v1` 资产）：Android / iOS / H5 三个 job 全部 success，
+产物可直接从 run 的 Artifacts 下载；鸿蒙 job 需 self-hosted runner，默认跳过。
+
 ### 侧载说明
 
 - **Android**：APK 用 CI 的 debug keystore 签名，可直接 `adb install` 或侧载。
