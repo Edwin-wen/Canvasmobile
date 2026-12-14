@@ -119,9 +119,9 @@ vcpkg/scripts/build.sh wasm           # -> vcpkg/installed/wasm/canvaskit（H5/�
 ## 快速开始（H5，最快）
 
 ```bash
-# 1) CanvasKit + 业务 JS
+# 1) CanvasKit + 业务 JS（publishLocalJSBundle 已自动依赖 :shared:packLocalJSBundleRelease）
 vcpkg/scripts/build.sh wasm
-./gradlew :shared:packLocalJSBundleRelease :h5App:publishLocalJSBundle
+./gradlew :h5App:publishLocalJSBundle
 
 # 2) 静态服务
 python3 -m http.server 8080 --directory h5App/build/distributions
@@ -192,7 +192,7 @@ xcodebuild -workspace iosApp/iosApp.xcworkspace -scheme iosApp \
 ### 微信小程序
 
 ```bash
-./gradlew :shared:packLocalJSBundleDebug :miniApp:jsMiniAppDevelopmentWebpack
+./gradlew :miniApp:jsMiniAppDevelopmentWebpack
 # 微信开发者工具打开 miniApp/dist
 ```
 

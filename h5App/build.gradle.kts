@@ -67,6 +67,13 @@ fun copyLocalJSBundle() {
         businessPathName,
         "build", "outputs", "kuikly", "js", "release", "local", "nativevue2.zip"
     ).toFile()
+    // 产物缺失时给出可操作的提示，而不是 Gradle 的 "Cannot expand ZIP ... does not exist"
+    if (!zipFile.exists()) {
+        throw GradleException(
+            "找不到 ${zipFile}。请先执行 `./gradlew :shared:packLocalJSBundleRelease`，" +
+                "或直接执行 `./gradlew :h5App:publishLocalJSBundle`（已自动依赖该任务）。"
+        )
+    }
     // Compressed file directory
     val zipDir = Paths.get(project.buildDir.absolutePath, "distributions/kotlin2js").toFile()
     if (!zipDir.exists()) {
@@ -334,6 +341,8 @@ project.afterEvaluate {
 
         // First execute h5App build task
         dependsOn("jsBrowserDistribution")
+        // 必须先由 shared 产出 nativevue2.zip（release/local），否则 copyLocalJSBundle 找不到文件
+        dependsOn(":shared:packLocalJSBundleRelease")
         // 产物拷贝必须在依赖任务执行之后（doFirst），否则拿到的是上一轮的 zip
         doFirst {
             copyLocalJSBundle()
@@ -354,6 +363,8 @@ project.afterEvaluate {
 
         // First execute h5App build task
         dependsOn("jsBrowserDistribution")
+        // 分包产物同样来自 shared（release/split/page）
+        dependsOn(":shared:packSplitJSBundleRelease")
         doFirst {
             copySplitJSBundle()
             copyAssetsResource()
