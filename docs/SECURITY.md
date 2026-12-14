@@ -32,22 +32,28 @@
 | `tools/gesture-verify/README.md` | iOS Team ID | 已替换为占位说明 |
 | `vcpkg/README.md` | `/Users/<name>/...` 本机绝对路径 | 已替换为 `<repo>/...` |
 
-### ⚠️ 历史提交仍然包含这些信息
+### 历史清理与仓库迁移（2026-12-14）
 
-`ohosApp/build-profile.json5` 的签名配置是在初始提交 `cc02253` 引入的，并且已经在
-`origin/master`（`2954b13`）上。**清理 HEAD 不会删除 Git 历史。** 如果该仓库已经公开：
+这些值曾存在于**旧仓库 `Edwin-wen/Canvamobile`** 的历史中（初始提交，改写前为 `cc02253`），
+并且已经公开。当前仓库已执行 `git filter-repo`：
 
-1. **立即轮换签名材料**：在 DevEco 里重新生成 HarmonyOS 调试密钥/证书/profile，并更换密码；
-   不要继续使用旧密码。把旧的 `~/.ohos/config/*` 视为已泄露。
-2. 旧提交的 author 邮箱/姓名也在 Git 元数据里（`git log` 可见），属于公开信息；
-   如需隐藏，需要改写历史（`git filter-repo --mailmap`）。
-3. 选择以下一种处理方式：
-   - **推荐（最省事）**：把仓库改为 private，或删除并在新仓库重新初始化；
-   - **改写历史**：`git filter-repo` 替换敏感值后 force-push（见第 3 节）。
-4. 改写历史无法收回已经被 fork / 缓存 / 搜索引擎索引的副本，所以**轮换密钥是必须的**，
-   改写历史只是止损。
+- 替换历史中的 OHOS 签名密码/证书路径、`DEVELOPMENT_TEAM`、设备序列号与本机路径；
+- 将提交作者/committer 统一为 `Edwin-wen <Edwin-wen@users.noreply.github.com>`；
+- 迁移到新仓库 **<https://github.com/Edwin-wen/Canvasmobile>**；
+- 新仓库历史已用 `gitleaks git --log-opts=--all` 复扫：**0 命中**。
 
-## 3. 历史改写步骤（本地执行，需你确认后再 force-push）
+**仍需你完成（重要）**：
+
+1. **轮换旧签名材料**：旧仓库公开期间这些值可能已被读取；请重新生成 HarmonyOS 调试密钥/证书/profile
+   并更换密码。旧密码即使只是 DevEco 加密值，也按已泄露处理。
+2. **删除或私有化旧仓库** `Edwin-wen/Canvamobile`：它的历史仍然包含旧值，新仓库无法替它清理。
+3. 在新仓库开启 **Secret scanning / Push protection**，并保持 `secret-scan.yml` 常开。
+4. 如果需要把作者信息改回可关联的 GitHub noreply，请使用带账号 ID 的格式
+   `<id>+Edwin-wen@users.noreply.github.com`（本次为去掉个人邮箱使用了不带 ID 的形式）。
+
+> 注意：改写历史/删除旧仓库都无法收回已经被 fork、缓存或搜索引擎索引的副本，所以**轮换密钥是必须的**。
+
+## 3. 历史改写步骤（本次已执行；以下保留作以后参考）
 
 ```bash
 # 0) 备份（mirror 包含所有 refs）
@@ -72,7 +78,7 @@ git show "$OLD:ohosApp/build-profile.json5" \
 # 4) 改写全部历史
 git filter-repo --replace-text /tmp/replacements.txt --force
 
-# 5) 重新加 remote 并强推（会改写所有 commit hash）
+# 5) 重新加 remote 并强推（会改写所有 commit hash；本次已迁到 Canvasmobile）
 git remote add origin https://github.com/<owner>/<repo>.git
 git push --force --all
 git push --force --tags

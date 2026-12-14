@@ -240,9 +240,10 @@ SKIA_RELEASE_TAG = skia-libs-v1
 - 仓库**不提交**任何签名证书、密钥、密码、描述文件或 `DEVELOPMENT_TEAM`；`.gitignore` 与
   `secret-scan.yml` 会拦截常见泄漏。
 - iOS 团队、鸿蒙签名均在本地 Xcode / DevEco 或 CI Secrets 中配置。
-- **历史提醒**：本仓库的旧提交里曾包含鸿蒙签名配置（本地证书路径 + 加密后的 store/key 密码）
-  和个人设备标识；当前工作区已清理，但如果你已经把这些提交推到公开仓库，**请立即轮换签名材料**
-  并按 [docs/SECURITY.md](docs/SECURITY.md) 处理历史（改写历史 / 私有化 / 重新建库）。
+- **历史提醒**：旧仓库 `Edwin-wen/Canvamobile` 的历史里曾包含鸿蒙签名配置（证书路径 + 加密后的
+  store/key 密码）、个人设备标识和作者邮箱。当前仓库已用 `git filter-repo` 清理历史并迁移到
+  `Edwin-wen/Canvasmobile`；旧仓库仍需删除/私有化，且**旧签名材料必须轮换**。详见
+  [docs/SECURITY.md](docs/SECURITY.md)。
 - 本地扫描：
 
   ```bash
