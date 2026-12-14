@@ -240,10 +240,12 @@ IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh
 
 ## GitHub Actions 打包
 
-| workflow | 产物 | runner |
+| job | 产物 | runner |
 | --- | --- | --- |
-| `build-packages.yml` | `Canvamobile-android-debug.apk`、`Canvamobile-ios-unsigned.ipa` | GitHub 托管（ubuntu / macOS） |
-| `build-packages.yml` 的 `ohos` job | `Canvamobile-ohos-signed.hap` 或 unsigned HAP | **self-hosted**（需 DevEco，label `self-hosted, macOS, ohos`；变量 `OHOS_RUNNER=true` 时执行） |
+| `android` | `Canvamobile-android-debug.apk` | GitHub 托管 ubuntu-latest |
+| `ios` | `Canvamobile-ios-unsigned.ipa` | GitHub 托管 macos-15 |
+| `h5` | `Canvamobile-h5.zip`（静态站点，含 CanvasKit） | GitHub 托管 ubuntu-latest |
+| `ohos` | `Canvamobile-ohos-signed.hap` 或 unsigned HAP | **self-hosted**（需 DevEco，label `self-hosted, macOS, ohos`；变量 `OHOS_RUNNER=true` 时执行） |
 | `secret-scan.yml` | gitleaks 扫描（工作区 + 历史告警） | GitHub 托管 |
 
 ### 为什么需要先上传 Skia bundle
@@ -256,16 +258,18 @@ GitHub 托管的 runner 没有仓库里的 Skia 静态库，也无法在限时�
 # dist/skia/skia-android-arm64.tar.gz
 # dist/skia/skia-ios-arm64.tar.gz
 # dist/skia/skia-ohos-arm64.tar.gz
+# dist/skia/skia-canvaskit.tar.gz   （H5 / 小程序用的 CanvasKit）
 ```
 
-把 `skia-android-arm64.tar.gz` / `skia-ios-arm64.tar.gz` 上传到 GitHub Release（例如 tag `skia-libs-v1`），
+把 `dist/skia/*.tar.gz` 上传到 GitHub Release（当前仓库已上传到 tag **`skia-libs-v1`**），
 然后在仓库 **Settings → Variables** 设置：
 
 ```
 SKIA_RELEASE_TAG = skia-libs-v1
 ```
 
-之后在 Actions 里手动触发 `build-packages`（或推送 `v*` tag）即可。
+之后在 Actions 里手动触发 `build-packages`（或推送 `v*` tag）即可。四端产物都会作为
+workflow artifact 产出；Skia/CanvasKit 下载有 `actions/cache` 缓存，重复构建不必重新拉取。
 
 ### 侧载说明
 

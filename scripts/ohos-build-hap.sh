@@ -16,6 +16,14 @@ export DEVECO_SDK_HOME="$SDK_HOME/sdk"
 export PATH="$DEVECO_SDK_HOME:$SDK_HOME/jbr/Contents/Home/bin:$SDK_HOME/tools/node/bin:$SDK_HOME/tools/ohpm/bin:$SDK_HOME/tools/hvigor/bin:$PATH"
 
 cd "$ROOT/ohosApp"
+
+# Kuikly 的 hvigor 插件要求 local.properties 存在（仓库不提交，含本机路径）。
+# CI / 新克隆里按 example 生成默认值，指向仓库内的 shared 模块。
+if [[ ! -f local.properties ]]; then
+    echo "未找到 ohosApp/local.properties，按 local.properties.example 生成默认值"
+    cp local.properties.example local.properties
+fi
+
 if [[ -x "$OHPM" ]]; then
     "$OHPM" install --all
 fi

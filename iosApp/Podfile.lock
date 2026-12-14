@@ -24,7 +24,7 @@ EXTERNAL SOURCES:
     :path: "../shared"
 
 SPEC CHECKSUMS:
-  canvas_core: aa9e2a1015c7894991430e6d2b7946fdeca66663
+  canvas_core: 2c58df7f8642ebba2166b66da7091303e75470d7
   OpenKuiklyIOSRender: 2e6f7be3adae40f8167bb56a3e6803d1b18fd16e
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   shared: 45c4d5a3fe6bf89e105d0ff0f3587f64ad21dd48

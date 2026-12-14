@@ -7,10 +7,10 @@ Pod::Spec.new do |s|
                          Android / iOS / 鸿蒙共用同一份 Skia 绘制实现。
                          iOS 侧通过本 pod 编译 C++ 源码并链接仓库内 vcpkg 的 Skia 静态库。
                        DESC
-  s.homepage         = 'https://github.com/edwin/glfwmobile'
+  s.homepage         = 'https://github.com/Edwin-wen/Canvasmobile'
   s.license          = { :type => 'MIT' }
   s.author           = { 'edwin' => 'edwin@example.com' }
-  s.source           = { :git => 'https://github.com/edwin/glfwmobile.git', :tag => s.version.to_s }
+  s.source           = { :git => 'https://github.com/Edwin-wen/Canvasmobile.git', :tag => s.version.to_s }
 
   s.platform         = :ios, '14.1'
   s.static_framework = true

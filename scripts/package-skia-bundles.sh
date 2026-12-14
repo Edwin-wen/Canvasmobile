@@ -13,6 +13,7 @@
 #   dist/skia/skia-android-arm64.tar.gz
 #   dist/skia/skia-ios-arm64.tar.gz
 #   dist/skia/skia-ohos-arm64.tar.gz
+#   dist/skia/skia-canvaskit.tar.gz
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,10 +30,23 @@ package() {
     tar -czf "$OUT/$name.tar.gz" -C "$dir" include lib
 }
 
+# CanvasKit（wasm + js）体积小，但 CI 同样构建不出来，单独打包。
+package_canvaskit() {
+    local dir="$ROOT/vcpkg/installed/wasm/canvaskit"
+    if [[ ! -f "$dir/canvaskit.js" || ! -f "$dir/canvaskit.wasm" ]]; then
+        echo "跳过 skia-canvaskit：$dir 缺少 canvaskit.js/canvaskit.wasm（先运行 vcpkg/scripts/build.sh wasm）" >&2
+        return 1
+    fi
+    echo "==> skia-canvaskit ($(du -sh "$dir" | cut -f1))"
+    mkdir -p "$OUT"
+    tar -czf "$OUT/skia-canvaskit.tar.gz" -C "$dir" canvaskit.js canvaskit.wasm build-info.txt
+}
+
 status=0
 package skia-android-arm64 "$ROOT/vcpkg/installed/android/arm64-android" || status=1
 package skia-ios-arm64 "$ROOT/vcpkg/installed/ios/arm64-ios" || status=1
 package skia-ohos-arm64 "$ROOT/vcpkg/installed/ohos/arm64-ohos" || status=1
+package_canvaskit || status=1
 
 echo
 ls -lh "$OUT"/*.tar.gz 2>/dev/null || true

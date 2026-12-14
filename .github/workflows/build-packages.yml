@@ -1,21 +1,22 @@
 name: build-packages
 
-# 构建可侧载的安装包：
+# 构建各平台可侧载的产物：
 # - Android：debug 签名 APK（可直接安装）
 # - iOS：未签名 IPA（AltStore / Sideloadly 等工具会用你的 Apple ID 重签）
-# - 鸿蒙 HAP：同一个 workflow 的 ohos job，需要装有 DevEco 的 self-hosted runner；
-#   仓库变量 OHOS_RUNNER=true 时才执行
+# - H5：静态站点 zip（含 CanvasKit）
+# - 鸿蒙 HAP：需要装有 DevEco 的 self-hosted runner，仓库变量 OHOS_RUNNER=true 时执行
 #
-# 前置：Skia 静态库不在仓库里。先在本地执行 scripts/package-skia-bundles.sh，
-# 把 dist/skia/*.tar.gz 上传到 GitHub Release，然后设置仓库变量
-#   SKIA_RELEASE_TAG = <release tag>
+# 前置：Skia / CanvasKit 二进制不在仓库里（1~2 GB）。先在本机执行
+#   ./scripts/package-skia-bundles.sh
+# 把 dist/skia/*.tar.gz 上传到 GitHub Release（如 tag: skia-libs-v1），再设置仓库变量
+#   SKIA_RELEASE_TAG = skia-libs-v1
 # 或在手动触发时填写 skia_release_tag。
 
 on:
   workflow_dispatch:
     inputs:
       skia_release_tag:
-        description: "包含 skia-android-arm64.tar.gz / skia-ios-arm64.tar.gz 的 Release tag"
+        description: "Skia 产物所在的 Release tag（默认读仓库变量 SKIA_RELEASE_TAG，当前：skia-libs-v1）"
         required: false
         default: ""
   push:
@@ -24,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # workflow_dispatch 手填优先，其次仓库变量，最后回落到已上传资产的 tag
+  SKIA_TAG: ${{ github.event.inputs.skia_release_tag || vars.SKIA_RELEASE_TAG || 'skia-libs-v1' }}
 
 jobs:
   android:
@@ -45,23 +50,31 @@ jobs:
       - name: Install NDK and CMake
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          # 与 androidApp/build.gradle.kts 的 ndkVersion / CMake 版本保持一致
           sdkmanager "ndk;27.1.12297006" "cmake;3.22.1" >/dev/null
 
       - name: Write local.properties
         run: echo "sdk.dir=${ANDROID_SDK_ROOT}" > local.properties
 
+      - name: Cache Skia bundle
+        uses: actions/cache@v4
+        with:
+          path: vcpkg/installed/android/arm64-android
+          key: skia-android-arm64-${{ env.SKIA_TAG }}
+
       - name: Download Skia (Android arm64)
         run: |
           set -euo pipefail
-          TAG="${{ inputs.skia_release_tag || vars.SKIA_RELEASE_TAG }}"
-          if [ -z "$TAG" ]; then
-            echo "::error::未配置 SKIA_RELEASE_TAG。先上传 Skia bundles（scripts/package-skia-bundles.sh + Release），再设置仓库变量。"
-            exit 1
+          DEST=vcpkg/installed/android/arm64-android
+          if [ -f "$DEST/lib/libskia.a" ]; then
+            echo "Skia 已在缓存中，跳过下载"
+            exit 0
           fi
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/skia-android-arm64.tar.gz"
-          mkdir -p vcpkg/installed/android/arm64-android
-          curl -fsSL "$URL" | tar -xz -C vcpkg/installed/android/arm64-android
-          test -f vcpkg/installed/android/arm64-android/lib/libskia.a
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${SKIA_TAG}/skia-android-arm64.tar.gz"
+          echo "下载 $URL"
+          mkdir -p "$DEST"
+          curl -fsSL "$URL" | tar -xz -C "$DEST"
+          test -f "$DEST/lib/libskia.a"
 
       - name: Build debug APK
         run: |
@@ -71,8 +84,10 @@ jobs:
 
       - name: Collect APK
         run: |
+          set -euo pipefail
           mkdir -p dist
           APK=$(find androidApp/build/outputs/apk/debug -name '*.apk' | head -1)
+          [ -n "$APK" ] || { echo "::error::未找到 APK"; exit 1; }
           cp "$APK" dist/Canvamobile-android-debug.apk
           ls -lh dist/Canvamobile-android-debug.apk
 
@@ -99,24 +114,32 @@ jobs:
         run: |
           pod --version || (sudo gem install cocoapods --no-document && pod --version)
 
+      - name: Cache Skia bundle
+        uses: actions/cache@v4
+        with:
+          path: vcpkg/installed/ios/arm64-ios
+          key: skia-ios-arm64-${{ env.SKIA_TAG }}
+
       - name: Download Skia (iOS arm64)
         run: |
           set -euo pipefail
-          TAG="${{ inputs.skia_release_tag || vars.SKIA_RELEASE_TAG }}"
-          if [ -z "$TAG" ]; then
-            echo "::error::未配置 SKIA_RELEASE_TAG。先上传 Skia bundles（scripts/package-skia-bundles.sh + Release），再设置仓库变量。"
-            exit 1
+          DEST=vcpkg/installed/ios/arm64-ios
+          if [ -f "$DEST/lib/libskia.a" ]; then
+            echo "Skia 已在缓存中，跳过下载"
+            exit 0
           fi
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/skia-ios-arm64.tar.gz"
-          mkdir -p vcpkg/installed/ios/arm64-ios
-          curl -fsSL "$URL" | tar -xz -C vcpkg/installed/ios/arm64-ios
-          test -f vcpkg/installed/ios/arm64-ios/lib/libskia.a
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${SKIA_TAG}/skia-ios-arm64.tar.gz"
+          echo "下载 $URL"
+          mkdir -p "$DEST"
+          curl -fsSL "$URL" | tar -xz -C "$DEST"
+          test -f "$DEST/lib/libskia.a"
 
       - name: Generate pods
         run: ./gradlew :shared:podInstall --no-daemon
 
       - name: Build unsigned app
         run: |
+          # 仓库已提交 iosApp / Canvas3DUITests 两个 shared scheme（xcshareddata 默认被忽略，需 -f 强加）
           xcodebuild \
             -workspace iosApp/iosApp.xcworkspace \
             -scheme iosApp \
@@ -130,11 +153,9 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
+          set -euo pipefail
           APP=$(find iosApp/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
-          if [ -z "$APP" ]; then
-            echo "::error::未找到 iosApp.app"
-            exit 1
-          fi
+          [ -n "$APP" ] || { echo "::error::未找到 iosApp.app"; exit 1; }
           mkdir -p dist
           ./scripts/ios-package-ipa.sh "$APP" dist/Canvamobile-ios-unsigned.ipa
 
@@ -144,13 +165,73 @@ jobs:
           path: dist/Canvamobile-ios-unsigned.ipa
           if-no-files-found: error
 
+  h5:
+    name: H5 static site
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache CanvasKit
+        uses: actions/cache@v4
+        with:
+          path: vcpkg/installed/wasm/canvaskit
+          key: skia-canvaskit-${{ env.SKIA_TAG }}
+
+      - name: Download CanvasKit
+        run: |
+          set -euo pipefail
+          DEST=vcpkg/installed/wasm/canvaskit
+          if [ -f "$DEST/canvaskit.wasm" ]; then
+            echo "CanvasKit 已在缓存中，跳过下载"
+            exit 0
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${SKIA_TAG}/skia-canvaskit.tar.gz"
+          echo "下载 $URL"
+          mkdir -p "$DEST"
+          curl -fsSL "$URL" | tar -xz -C "$DEST"
+          test -f "$DEST/canvaskit.wasm"
+
+      - name: Build H5 distribution
+        run: |
+          # publishLocalJSBundle 已自动依赖 :shared:packLocalJSBundleRelease
+          ./gradlew :h5App:publishLocalJSBundle --no-daemon
+
+      - name: Verify H5 entry
+        run: |
+          set -euo pipefail
+          test -f h5App/build/distributions/index.html
+          test -f h5App/build/distributions/page/nativevue2.js
+          test -f h5App/build/distributions/canvaskit.wasm
+          grep -q 'page/nativevue2.js' h5App/build/distributions/index.html
+
+      - name: Package static site
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cd h5App/build/distributions
+          zip -qry "$GITHUB_WORKSPACE/dist/Canvamobile-h5.zip" .
+          ls -lh "$GITHUB_WORKSPACE/dist/Canvamobile-h5.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Canvamobile-h5
+          path: dist/Canvamobile-h5.zip
+          if-no-files-found: error
+
   ohos:
     name: HarmonyOS HAP
     # 需要装有 DevEco 的 self-hosted runner（labels: self-hosted, macOS, ohos）；
-    # 仓库变量 OHOS_RUNNER=true 时才执行，否则跳过，避免排队等待不存在的 runner。
+    # 仓库变量 OHOS_RUNNER=true 时才执行，避免排队等待不存在的 runner。
     if: vars.OHOS_RUNNER == 'true'
     runs-on: [self-hosted, macOS, ohos]
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       OHOS_P12_BASE64: ${{ secrets.OHOS_P12_BASE64 }}
       OHOS_CERT_BASE64: ${{ secrets.OHOS_CERT_BASE64 }}
@@ -161,7 +242,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build unsigned HAP
+      - name: Cache Skia bundle
+        uses: actions/cache@v4
+        with:
+          path: vcpkg/installed/ohos/arm64-ohos
+          key: skia-ohos-arm64-${{ env.SKIA_TAG }}
+
+      - name: Download Skia (OHOS arm64)
+        run: |
+          set -euo pipefail
+          DEST=vcpkg/installed/ohos/arm64-ohos
+          if [ -f "$DEST/lib/libskia.a" ]; then
+            echo "Skia 已在缓存中，跳过下载"
+            exit 0
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${SKIA_TAG}/skia-ohos-arm64.tar.gz"
+          echo "下载 $URL"
+          mkdir -p "$DEST"
+          curl -fsSL "$URL" | tar -xz -C "$DEST"
+          test -f "$DEST/lib/libskia.a"
+
+      - name: Build HAP
         run: |
           mkdir -p dist
           OHOS_HAP_OUT="$PWD/dist/Canvamobile-ohos-unsigned.hap" ./scripts/ohos-build-hap.sh
