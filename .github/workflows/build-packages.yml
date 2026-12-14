@@ -6,6 +6,11 @@ name: build-packages
 # - H5：静态站点 zip（含 CanvasKit）
 # - 鸿蒙 HAP：需要装有 DevEco 的 self-hosted runner，仓库变量 OHOS_RUNNER=true 时执行
 #
+# 产物去向：除了每个 job 的 Artifacts（run 页面底部），最后还有一个 release job
+# 把 APK / IPA / H5 zip 汇总发布到 GitHub Releases：
+# - 手动触发：创建 release_tag（默认 build-<run 号>）的 Release
+# - 推送 v* tag：直接挂到该 tag 的 Release
+#
 # 前置：Skia / CanvasKit 二进制不在仓库里（1~2 GB）。先在本机执行
 #   ./scripts/package-skia-bundles.sh
 # 把 dist/skia/*.tar.gz 上传到 GitHub Release（如 tag: skia-libs-v1），再设置仓库变量
@@ -19,12 +24,20 @@ on:
         description: "Skia 产物所在的 Release tag（默认读仓库变量 SKIA_RELEASE_TAG，当前：skia-libs-v1）"
         required: false
         default: ""
+      release_tag:
+        description: "安装包 Release 的 tag（留空则自动用 build-<run_number>；推送 v* tag 时忽略）"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
 
 permissions:
   contents: read
+
+# release job 会把 APK/IPA/H5 发布到 Releases，需要 contents: write；
+# 其它 job 仍只用只读权限（在 job 级别单独授予）。
+
 
 env:
   # workflow_dispatch 手填优先，其次仓库变量，最后回落到已上传资产的 tag
@@ -403,3 +416,93 @@ jobs:
             dist/Canvamobile-ohos-signed.hap
             dist/Canvamobile-ohos-unsigned.hap
           if-no-files-found: error
+
+  # 汇总发布：把三个构建 job 的产物挂到 GitHub Release。
+  # 手动触发 → 创建/更新 release_tag（默认 build-<run_number>）的 Release；
+  # push v* tag → 挂到该 tag 上（tag 已存在，复用）。
+  release:
+    name: Publish release
+    needs: [android, ios, h5, ohos]
+    # 鸿蒙 job 在没配 self-hosted runner 时是 skipped，不应因此跳过发布；
+    # 其它三个必须全部成功才发布，避免发布缺平台的半成品。
+    if: |
+      always() && !cancelled()
+      && needs.android.result == 'success'
+      && needs.ios.result == 'success'
+      && needs.h5.result == 'success'
+      && (needs.ohos.result == 'success' || needs.ohos.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: Canvamobile-*
+          merge-multiple: true
+          # 鸿蒙 job 被跳过时没有产物；pattern 至少能匹配到 3 个，不会报空。
+          if-no-files-found: error
+
+      - name: Show files
+        run: ls -lhR dist | head -40
+
+      - name: Decide release tag
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            echo "推送 tag 触发，使用 $TAG"
+          elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+            echo "手动指定 tag：$TAG"
+          else
+            TAG="build-${GITHUB_RUN_NUMBER}"
+            echo "未指定 tag，自动生成：$TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=Canvamobile $GITHUB_REF_NAME ($GITHUB_SHA)" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<NOTES_EOF
+          自动构建产物（commit ${GITHUB_SHA:0:7}，分支/标签 ${GITHUB_REF_NAME}）。
+
+          | 文件 | 说明 |
+          | --- | --- |
+          | `Canvamobile-android-debug.apk` | debug 签名，可直接 `adb install` 或侧载 |
+          | `Canvamobile-ios-unsigned.ipa` | 未签名，用 AltStore / Sideloadly 等以你的 Apple ID 重签后安装 |
+          | `Canvamobile-h5.zip` | 静态站点（含 CanvasKit），解压后用任意静态服务器托管 |
+
+          构建时间：$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          NOTES_EOF
+          )
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖上传资产"
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "创建 Release $TAG"
+            gh release create "$TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Canvamobile ${TAG}" \
+              --notes "$NOTES" || {
+                echo "::error::发布 Release 失败。最常见原因：仓库的 GITHUB_TOKEN 没有写权限。"
+                echo "::error::请到 Settings → Actions → General → Workflow permissions"
+                echo "::error::选择 "Read and write permissions" 后重新运行。"
+                exit 1
+              }
+          fi
+
+      - name: Verify assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)  \(.size) bytes"'

@@ -246,7 +246,23 @@ IOS_DEVELOPMENT_TEAM=<your-team-id> ./run_ios_3d.sh
 | `ios` | `Canvamobile-ios-unsigned.ipa` | GitHub 托管 macos-15 |
 | `h5` | `Canvamobile-h5.zip`（静态站点，含 CanvasKit） | GitHub 托管 ubuntu-latest |
 | `ohos` | `Canvamobile-ohos-signed.hap` 或 unsigned HAP | **self-hosted**（需 DevEco，label `self-hosted, macOS, ohos`；变量 `OHOS_RUNNER=true` 时执行） |
+| `release` | 把上面所有产物挂到 GitHub Release | GitHub 托管 ubuntu-latest |
 | `secret-scan.yml` | gitleaks 扫描（工作区 + 历史告警） | GitHub 托管 |
+
+### 产物在哪
+
+构建产物有两份：
+
+1. **Actions Artifacts**（原始存放）：仓库 → Actions → 选一次 run → 页面底部 Artifacts。
+   注意 `upload-artifact` **不会**创建 GitHub Release，产物只挂在 run 上，默认保留 90 天。
+2. **GitHub Releases**（对外分发）：最后的 `release` job 汇总三个平台产物并发布：
+   - 手动触发时用 `release_tag` 输入，留空自动生成 `build-<run_number>`；
+   - 推送 `v*` tag 时直接挂到该 tag 的 Release；
+   - 同 tag 重复运行会 `--clobber` 覆盖资产。
+
+若发布失败并提示权限不足，去仓库 **Settings → Actions → General → Workflow permissions**
+选择 **Read and write permissions**（`release` job 已单独声明 `contents: write`，但仓库级别的
+默认设置若被限制为只读，`GITHUB_TOKEN` 仍然无法创建 Release）。
 
 ### 常见 CI 失败与处理
 
@@ -286,8 +302,9 @@ workflow artifact 产出；Skia/CanvasKit 下载有 `actions/cache` 缓存，重
 > `scripts/package-skia-bundles.sh` 已处理（`COPYFILE_DISABLE=1 --no-xattrs --exclude '._*'`
 > 并在打包后校验）；**旧的 Release 资产如果是在修复前上传的，需要重新上传**。
 
-构建状态（2026-12-14，`skia-libs-v1` 资产）：Android / iOS / H5 三个 job 全部 success，
-产物可直接从 run 的 Artifacts 下载；鸿蒙 job 需 self-hosted runner，默认跳过。
+构建状态（2026-12-14，`skia-libs-v1` 资产）：Android / iOS / H5 三个 job 全部 success；
+鸿蒙 job 需 self-hosted runner，默认跳过。要拿到对外分发的安装包，看 Releases 页面
+（由 `release` job 自动发布），而不是只盯 Actions 的 Artifacts。
 
 ### 侧载说明
 
