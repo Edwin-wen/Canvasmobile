@@ -170,10 +170,24 @@ xcodebuild -workspace iosApp/iosApp.xcworkspace -scheme iosApp \
 
 ```bash
 ./scripts/ohos-build-hap.sh
-# HAP: ohosApp/entry/build/default/outputs/default/entry-default-unsigned.hap
+# 无签名配置时产出 entry-default-unsigned.hap
+# 配置了本地签名时同时产出 entry-default-signed.hap
 ```
 
-需要签名的 HAP 时，用 GitHub Secrets / 本地环境变量调用 `./scripts/ohos-sign-hap.sh`（见下文）。
+**DevEco 本地签名**：DevEco 的自动签名会在 `ohosApp/.sign/sign-config.json5` 生成本地材料
+（已在 `.gitignore` 中）。仓库里的 `build-profile.json5` 是脱敏版本，hvigor 不会自动关联，
+所以直接 Run 可能报 `Install Failed: no signature file`。执行一次：
+
+```bash
+./scripts/ohos-use-local-signing.sh     # 把 .sign 的签名注入 build-profile.json5（仅本地）
+# 然后 DevEco 里重新 Run；会产出 entry-default-signed.hap
+./scripts/ohos-restore-signing.sh       # 想恢复脱敏版本时执行
+```
+
+> 注入后的 `build-profile.json5` 含本机证书路径和加密密码，**不要提交**。
+> 仓库已启用 `.gitleaks.toml` 与 pre-commit hook 拦截这类内容。
+
+需要 CI 签名时，用 GitHub Secrets / 本地环境变量调用 `./scripts/ohos-sign-hap.sh`（见下文）。
 
 ### 微信小程序
 

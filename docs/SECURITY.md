@@ -97,6 +97,12 @@ git push --force --tags
 
 ### HarmonyOS
 
+- DevEco 自动签名会把材料写到 `ohosApp/.sign/sign-config.json5`（含证书路径与加密密码）。
+  该目录已在 `.gitignore` 和 `.gitleaks.toml` 中排除，**不要提交**。
+- 由于仓库的 `ohosApp/build-profile.json5` 是脱敏版本，DevEco 直接 Run 可能报
+  `no signature file`；执行 `./scripts/ohos-use-local-signing.sh` 把本地签名注入后再构建。
+  注入后该文件会变脏，**不要提交**；恢复用 `./scripts/ohos-restore-signing.sh`。
+
 - DevEco Studio → File → Project Structure → Signing Configs → 自动/手动签名；
   DevEco 会把配置写回 `ohosApp/build-profile.json5`，**提交前务必检查 `git diff`**，
   或执行 `git update-index --skip-worktree ohosApp/build-profile.json5` 让 Git 忽略本地改动；
