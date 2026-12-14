@@ -10,6 +10,7 @@
 - **五端同一份 scene JSON**：`clear` / `rect` / `line`（2D）+ `cube` / `axes`（3D，世界坐标）。
 - **3D 投影在核心里完成**：透视投影、背面剔除、深度排序，输出屏幕空间 quad/line；五端播放器只负责画多边形/线段。
 - **手势**：单指拖动 = 轨道旋转（yaw/pitch，夹紧 ±89°）；双指捏合 = 缩放（0.5~4）；双指拖动 = 平移；双击复位；松手惯性。
+- **桌面鼠标**：左键拖动 = 旋转；滚轮 = 以光标为焦点缩放；右键/中键拖动 = 平移；双击复位。
 - **2D 兼容**：scene 不含 3D 图元时仍走原来的 2D 相机（平移/缩放/双击/惯性），行为未变。
 - **真机自动化验证**：H5 用 CDP 注入触摸，Android 用 `sendevent`，鸿蒙用 `uitest`，iOS 用 XCUITest；截图与相机状态逐帧比对。
 
@@ -20,7 +21,7 @@
 | Android | `GLSurfaceView` / `View` + JNI | raster / GPU（Ganesh GL） | 模拟器自动（`run_android_3d.sh`） |
 | iOS | `CanvasGLView.m` + Metal/EAGL | raster / GPU（Ganesh Metal） | 真机自动（XCUITest，`run_ios_3d.sh`） |
 | 鸿蒙 | `XComponent` + EGL/GLES3 + NAPI | raster / GPU | 真机自动（`run_ohos_3d.sh`，双指手动） |
-| H5 | `<canvas>` + CanvasKit（WASM） | WebGL / 软件 surface | 浏览器自动（`run_h5.sh`） |
+| H5 | `<canvas>` + CanvasKit（WASM） | WebGL / 软件 surface | 触屏自动（`run_h5.sh`）+ 鼠标自动（`run_h5_mouse.sh`） |
 | 微信小程序 | `<canvas type="2d">` + Canvas2D | Canvas2D（不支持 Skia GPU） | 构建 + 开发者工具手动 |
 
 ## 应用标识
@@ -220,6 +221,9 @@ clang++ -std=c++17 -IcppCore/canvasCore/src -IcppCore/canvasCore/third_party \
 ```bash
 # H5（CDP 注入触摸）
 cd tools/gesture-verify && npm install && ./run_h5.sh
+
+# H5 桌面鼠标（CDP 注入真实鼠标：拖动旋转 / 滚轮缩放）
+./run_h5_mouse.sh
 
 # Android 模拟器（adb root + sendevent MT-B）
 ./run_android_3d.sh

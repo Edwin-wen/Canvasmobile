@@ -190,6 +190,27 @@ public class OrbitCamera {
         return isAnimating
     }
 
+    /**
+     * 鼠标滚轮缩放：以画布上的 [focusX]/[focusY] 为焦点（相对画布中心的逻辑像素），
+     * 保持焦点下的内容不动，等价于捏合手势的「以新质心为焦点」。
+     * 返回 true 表示 zoom 发生变化。
+     */
+    public fun zoomBy(factor: Float, focusX: Float, focusY: Float): Boolean {
+        if (!factor.isFinite() || factor <= 0.0f) {
+            return false
+        }
+        val nextZoom = clampZoom(zoom * factor)
+        if (nextZoom == zoom) {
+            return false
+        }
+        val ratio = nextZoom / zoom
+        // 屏幕坐标 = 中心 + pan + zoom * 投影；焦点不动 ⇒ pan' = f + ratio * (pan - f)
+        panX = focusX + (panX - focusX) * ratio
+        panY = focusY + (panY - focusY) * ratio
+        zoom = nextZoom
+        return true
+    }
+
     /** 相机复位到默认视角并停止惯性 */
     public fun reset() {
         yawDeg = DEFAULT_YAW_DEG

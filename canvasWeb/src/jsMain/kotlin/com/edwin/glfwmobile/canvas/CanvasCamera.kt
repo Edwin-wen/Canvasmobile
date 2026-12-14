@@ -173,6 +173,26 @@ public class CanvasCamera {
         return isAnimating
     }
 
+    /**
+     * 鼠标滚轮缩放：以画布本地逻辑像素 [focusX]/[focusY] 为焦点，保持焦点下内容不动。
+     * 返回 true 表示 scale 发生变化。
+     */
+    public fun scaleBy(factor: Float, focusX: Float, focusY: Float): Boolean {
+        if (!factor.isFinite() || factor <= 0.0f) {
+            return false
+        }
+        val nextScale = clampScale(scale * factor)
+        if (nextScale == scale) {
+            return false
+        }
+        val ratio = nextScale / scale
+        // screen = scene * scale + offset；焦点不动 ⇒ offset' = f + ratio * (offset - f)
+        offsetX = focusX + (offsetX - focusX) * ratio
+        offsetY = focusY + (offsetY - focusY) * ratio
+        scale = nextScale
+        return true
+    }
+
     /** 相机复位为 scale=1、offset=(0,0)，并停止惯性 */
     public fun reset() {
         scale = 1.0f

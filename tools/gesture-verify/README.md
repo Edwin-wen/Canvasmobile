@@ -11,6 +11,7 @@
 | `capture_h5_3d.cjs` | H5：CDP 注入单指/双指触摸，按「截图 → 当时 camera3d」配对写入 `scenarios.json` |
 | `verify3d.py` | **独立复算**第 3 节投影，把每张截图的可见面质心、可见/剔除状态、相机数值逐项断言 |
 | `run_h5.sh` | H5 全自动：静态服务 → 抓证据 → 断言 |
+| `capture_h5_mouse.cjs` / `verify_h5_mouse.py` / `run_h5_mouse.sh` | H5 **桌面鼠标**：CDP 注入真实鼠标事件（`hasTouch=false`），断言拖动旋转 / 滚轮缩放 / 缩放夹紧 |
 | `run_android_3d.sh` | Android：sendevent 注入 MT-B（需 adb root）→ 截图 + logcat 断言 |
 | `run_ohos_3d.sh` | 鸿蒙真机：`uitest uiInput` 单指旋转 / 双击复位 / 俯仰 → 截图 + hilog 断言 |
 | `run_ios_3d.sh` | iOS 真机：XCUITest 注入真实触摸 → XCTAttachment 截图 + App 内相机日志 → 投影断言 |
@@ -32,8 +33,16 @@
 ```bash
 cd tools/gesture-verify
 npm install                 # 只装 puppeteer-core，不下载 Chrome
-./run_h5.sh                 # 默认端口 8124，产物在 out/h5-3d
+./run_h5.sh                 # 触屏：默认端口 8124，产物在 out/h5-3d
+./run_h5_mouse.sh           # 桌面鼠标：默认端口 8125，产物在 out/h5-mouse
 ```
+
+鼠标路径与触摸路径的差别只在事件源：`capture_h5_mouse.cjs` 用 `hasTouch: false` 的桌面视口，
+通过 CDP 注入 `mousePressed/mouseMoved/wheel`，断言：
+
+- 左键水平拖 150px → yaw −60°，pitch/zoom 不变；
+- 左键竖直拖 120px → pitch +48°；
+- 滚轮上滚（`deltaY<0`）放大、下滚缩小，连续滚动被夹紧在 `[0.5, 4]`。
 
 ## H5（历史 2D 脚本）
 

@@ -27,6 +27,7 @@ description = "构建产物/本地依赖不参与扫描"
 paths = [
   '''vcpkg/installed/''',
   '''vcpkg/buildtrees/''',
+  '''vcpkg/wasm/''',
   '''vcpkg/packages/''',
   '''vcpkg/downloads/''',
   '''ohosApp/.hvigor/''',

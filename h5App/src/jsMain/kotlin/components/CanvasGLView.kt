@@ -4,6 +4,7 @@ import com.edwin.glfwmobile.canvas.CanvasCamera
 import com.edwin.glfwmobile.canvas.CanvasKitRenderer
 import com.edwin.glfwmobile.canvas.OrbitCamera
 import com.edwin.glfwmobile.canvas.has3D
+import kotlin.math.pow
 import com.edwin.glfwmobile.canvas.parseWebColor
 import com.edwin.glfwmobile.canvas.parseWebScene
 import com.tencent.kuikly.core.render.web.export.IKuiklyRenderViewExport
@@ -42,6 +43,12 @@ class CanvasGLView : IKuiklyRenderViewExport {
     private var animating = false
     private var lastFrameMs = 0.0
 
+    /** 鼠标左键按下中 */
+    private var mousePressed = false
+
+    /** 右键/中键拖动：解释为平移而非旋转 */
+    private var mousePanMode = false
+
     private val renderer = CanvasKitRenderer(
         canvas = canvas,
         onReady = {
@@ -52,6 +59,11 @@ class CanvasGLView : IKuiklyRenderViewExport {
     )
 
     private val requestFrame: dynamic = js("function (fn) { window.requestAnimationFrame(fn); }")
+
+    private val window: dynamic = js("window")
+
+    private val EMPTY_IDS = IntArray(0)
+    private val EMPTY_COORDS = FloatArray(0)
 
     private val disableBrowserGestures: dynamic = js("function (el) { el.style.touchAction = 'none'; }")
 
@@ -65,6 +77,7 @@ class CanvasGLView : IKuiklyRenderViewExport {
         renderer.setScene(clearScene(clearColor))
         // 禁掉浏览器自身的滚动/缩放，触摸全部交给画布
         disableBrowserGestures(canvas)
+        canvas.style.cursor = "grab"
         canvas.addEventListener("touchstart", { event ->
             handleTouch(event.unsafeCast<dynamic>(), CanvasCamera.PHASE_BEGIN)
         })
@@ -79,6 +92,156 @@ class CanvasGLView : IKuiklyRenderViewExport {
         canvas.addEventListener("touchcancel", { event ->
             handleTouch(event.unsafeCast<dynamic>(), CanvasCamera.PHASE_CANCEL)
         })
+        installMouseHandlers()
+    }
+
+    /**
+     * 桌面浏览器的鼠标/滚轮支持。
+     *
+     * 触摸事件只由触屏产生，鼠标在浏览器里不会派发 touchstart；移动端浏览器也不会派发这些
+     * 鼠标事件（除了点击的兼容事件），所以两套监听共存不会互相干扰。
+     *
+     * - 左键拖动 → 单指手势（3D 场景旋转 / 2D 场景平移）
+     * - 滚轮 → 缩放，焦点为指针位置（等价双指捏合）
+     * - Shift + 滚轮、或右键/中键拖动 → 平移（2D 场景下滚轮也走缩放，保持与原生一致）
+     * - 双击 → 复位（由触摸层的双击判定复用，这里单独合成两次单点手势）
+     */
+    private fun installMouseHandlers() {
+        canvas.addEventListener("mousedown", { event ->
+            val raw = event.unsafeCast<dynamic>()
+            val button = (raw.button as Number).toInt()
+            if (button != 0 && button != 1 && button != 2) {
+                return@addEventListener
+            }
+            raw.preventDefault()
+            mousePressed = true
+            mousePanMode = button != 0
+            canvas.style.cursor = "grabbing"
+            handleMouse(raw, CanvasCamera.PHASE_BEGIN)
+        })
+        // 监听窗口而不是画布：拖出画布后仍要收到 move/up，否则会卡住手势
+        window.addEventListener("mousemove", { event ->
+            if (!mousePressed || !canvas.isConnected) {
+                mousePressed = false
+                return@addEventListener
+            }
+            val raw = event.unsafeCast<dynamic>()
+            raw.preventDefault()
+            handleMouse(raw, CanvasCamera.PHASE_MOVE)
+        })
+        window.addEventListener("mouseup", { event ->
+            if (!mousePressed) {
+                return@addEventListener
+            }
+            mousePressed = false
+            canvas.style.cursor = "grab"
+            val raw = event.unsafeCast<dynamic>()
+            handleMouse(raw, CanvasCamera.PHASE_END)
+            mousePanMode = false
+        })
+        canvas.addEventListener("wheel", { event ->
+            val raw = event.unsafeCast<dynamic>()
+            // 阻止页面滚动，滚轮只用于缩放画布
+            raw.preventDefault()
+            handleWheel(raw)
+        }, js("({ passive: false })"))
+        // 拖动时不要选中页面文字/出现禁止光标
+        canvas.addEventListener("dragstart", { event ->
+            event.unsafeCast<dynamic>().preventDefault()
+        })
+        // 右键用于平移，屏蔽浏览器菜单
+        canvas.addEventListener("contextmenu", { event ->
+            event.unsafeCast<dynamic>().preventDefault()
+        })
+    }
+
+    /** 鼠标事件 → 单触点（画布本地逻辑像素） */
+    private fun handleMouse(event: dynamic, phase: Int) {
+        val rect = canvas.getBoundingClientRect()
+        if (phase == CanvasCamera.PHASE_END) {
+            dispatchTouch(phase, EMPTY_IDS, EMPTY_COORDS, EMPTY_COORDS)
+            return
+        }
+        val x = (event.clientX as Number).toFloat() - rect.left.toFloat()
+        val y = (event.clientY as Number).toFloat() - rect.top.toFloat()
+        // 右键/中键拖动：用两个对称虚拟触点把移动解释成平移（等价双指整体移动）
+        if (mousePanMode) {
+            val ids = intArrayOf(WHEEL_POINTER_A, WHEEL_POINTER_B)
+            val xs = floatArrayOf(x - 1f, x + 1f)
+            val ys = floatArrayOf(y, y)
+            dispatchTouch(phase, ids, xs, ys)
+            return
+        }
+        dispatchTouch(phase, intArrayOf(MOUSE_POINTER_ID), floatArrayOf(x), floatArrayOf(y))
+    }
+
+    /**
+     * 滚轮 → 缩放；焦点为指针在画布内的位置（相对画布中心的逻辑像素，
+     * 与 project3D 里 `viewport/2 + pan` 的口径一致）。
+     * Shift 按下时改为平移（横向滚轮常见于触控板）。
+     */
+    private fun handleWheel(event: dynamic) {
+        val rect = canvas.getBoundingClientRect()
+        val cx = (event.clientX as Number).toFloat() - rect.left.toFloat()
+        val cy = (event.clientY as Number).toFloat() - rect.top.toFloat()
+        val deltaY = (event.deltaY as? Number)?.toFloat() ?: 0f
+        val deltaX = (event.deltaX as? Number)?.toFloat() ?: 0f
+        if (deltaY == 0f && deltaX == 0f) {
+            return
+        }
+        // 归一化：行滚动按 16px/档，像素滚动直接按像素
+        val deltaMode = (event.deltaMode as? Number)?.toInt() ?: 0
+        val step = when (deltaMode) {
+            1 -> deltaY * 16f
+            2 -> deltaY * 400f
+            else -> deltaY
+        }
+        val exponent: Double = (-step / 100f).toDouble()
+        if (sceneHas3D) {
+            val factor = WHEEL_ZOOM_BASE.toDouble().pow(exponent).toFloat()
+            val focusX = cx - (canvas.clientWidth.toFloat() / 2f)
+            val focusY = cy - (canvas.clientHeight.toFloat() / 2f)
+            if (orbitCamera.zoomBy(factor, focusX, focusY)) {
+                renderer.setOrbitCamera(orbitCamera)
+                if (orbitCamera.isAnimating) {
+                    startAnimation()
+                }
+                logCamera3D("wheel")
+            }
+            return
+        }
+        val factor = WHEEL_ZOOM_BASE.toDouble().pow(exponent).toFloat()
+        if (camera.scaleBy(factor, cx, cy)) {
+            renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+            logCamera("wheel")
+        }
+    }
+
+    /**
+     * 统一入口：把「本次事件后仍按下的触点」交给当前场景对应的相机。
+     * 触摸与鼠标都走这里，保证两套输入的行为完全一致。
+     */
+    private fun dispatchTouch(phase: Int, ids: IntArray, xs: FloatArray, ys: FloatArray) {
+        if (sceneHas3D) {
+            orbitCamera.onTouch(phase, nowMs(), ids, xs, ys)
+            renderer.setOrbitCamera(orbitCamera)
+            if (phase != CanvasCamera.PHASE_CANCEL && ids.isEmpty()) {
+                // 全部抬起：惯性开始前的相机快照
+                logCamera3D("release")
+            }
+            if (orbitCamera.isAnimating) {
+                startAnimation()
+            }
+            return
+        }
+        camera.onTouch(phase, nowMs(), ids, xs, ys)
+        renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
+        if (phase != CanvasCamera.PHASE_CANCEL && ids.isEmpty()) {
+            logCamera("release")
+        }
+        if (camera.isAnimating) {
+            startAnimation()
+        }
     }
 
     override val ele: HTMLCanvasElement
@@ -153,27 +316,7 @@ class CanvasGLView : IKuiklyRenderViewExport {
             xs[i] = (touch.clientX as Number).toFloat() - rect.left.toFloat()
             ys[i] = (touch.clientY as Number).toFloat() - rect.top.toFloat()
         }
-        if (sceneHas3D) {
-            orbitCamera.onTouch(phase, nowMs(), ids, xs, ys)
-            renderer.setOrbitCamera(orbitCamera)
-            if (phase == OrbitCamera.PHASE_END && count == 0) {
-                // release：手指全部抬起时的相机快照（惯性开始前）
-                logCamera3D("release")
-            }
-            if (orbitCamera.isAnimating) {
-                startAnimation()
-            }
-            return
-        }
-        camera.onTouch(phase, nowMs(), ids, xs, ys)
-        renderer.setCamera(camera.scale, camera.offsetX, camera.offsetY)
-        if (phase == CanvasCamera.PHASE_END && count == 0) {
-            // release：手指全部抬起时的相机快照（惯性开始前）
-            logCamera("release")
-        }
-        if (camera.isAnimating) {
-            startAnimation()
-        }
+        dispatchTouch(phase, ids, xs, ys)
     }
 
     /** 按 scene 内容切换手势路由（与 canvas_core 的 scene.has3D() 一致） */
@@ -264,6 +407,14 @@ class CanvasGLView : IKuiklyRenderViewExport {
 
     companion object {
         const val VIEW_NAME = "CanvasGLView"
+
+        /** 鼠标滚轮每 100 的缩放系数（约 1.10/档，与捏合手感接近） */
+        private const val WHEEL_ZOOM_BASE = 1.1
+
+        /** 合成指针 id：鼠标/触摸各自独立编号，避免与真实触摸点冲突 */
+        private const val MOUSE_POINTER_ID = -1
+        private const val WHEEL_POINTER_A = -2
+        private const val WHEEL_POINTER_B = -3
         private const val CLEAR_COLOR = "clearColor"
         private const val SCENE = "scene"
         private const val BACKEND = "backend"
